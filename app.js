@@ -371,7 +371,7 @@ function coachShapes(g) {
 }
 function coachCards(g) {
   const bot = botFor(g.elo);
-  if (demo) return `<div class="tip"><p><b>${demo === 'mine' ? `Your better move: ${esc(tips.mine.better.san)}` : `Better for ${bot.name}: ${esc(tips.theirs.better.san)}`}</b></p><p>${esc(tips[demo].better.text)}</p><button class="btn small" data-act="enddemo">Back to the game</button></div>`;
+  if (demo) return `<div class="tip"><p><b>${demo === 'mine' ? `Your better move: ${esc(tips.mine.better.san)}` : `Better for ${bot.name}: ${esc(tips.theirs.better.san)}`}</b></p><p>${esc(tips[demo].better.text)}</p><div class="row"><button class="btn small" data-act="enddemo">Back to the game</button><button class="btn plain small" data-act="replay">Play it again</button></div></div>`;
   if (!tips.mine && !tips.theirs) return `<div class="tip"><p><b>Coach</b></p><p>Play a move. I will tell you if it was good, why, and what was better. I will explain what ${bot.name} is up to as well.</p></div>`;
   const head = (who, v) => `<p class="hd"><b>${who}: ${esc(v.san)}</b> <span class="tag ${v.label}">${LABEL[v.label]}</span></p>`;
   const m = tips.mine, t = tips.theirs, again = side => `<button class="link" data-act="demo" data-id="${side}">Show me</button>`;
@@ -381,12 +381,11 @@ function coachCards(g) {
   const theirs = !t ? '' : `<div class="tip theirs">${head(bot.name, t)}<p>${esc(t.text)}</p>${t.better && /slip|mistake|blunder/.test(t.label) ? `<div class="alt"><p><b>Better for ${bot.name}: ${esc(t.better.san)}</b>${esc(t.better.short)}. ${again('theirs')}</p></div>` : ''}</div>`;
   return `<div class="tips">${mine}${theirs}</div>`;
 }
-// Plays the better line on the board, then puts the real game back.
-async function showDemo(side) {
+// Plays the better line on the board and stays there until he taps Back to the game. The bot waits.
+function showDemo(side) {
   const v = tips[side]; if (!v?.better || !S.current) return;
   demo = side; renderGame();
-  const film = runFilm(v.fen, v.better.line, 'good', null), mine = reel;
-  await film; if (mine !== reel) return; await sleep(1500); if (mine === reel) endDemo();
+  runFilm(v.fen, v.better.line, 'good', null);
 }
 function endDemo() { demo = null; reel++; if (S.current) { renderGame(); boardForGame(); } }
 

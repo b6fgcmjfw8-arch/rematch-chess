@@ -4,7 +4,7 @@ import { Chess } from './vendor/chess.js';
 import { Chessground } from './vendor/chessground.js';
 import { browserEngine, remembering } from './engine.js';
 import { pickMove } from './bot.js';
-import { analyseGame, tryMove, chance, THEMES, FIRST_PASS_NODES } from './coach.js';
+import { analyseGame, tryMove, chance, judge, THEMES, FIRST_PASS_NODES } from './coach.js';
 import { newPlayer, afterGame, isSettled, suggestOpponents } from './rating.js';
 import { BOTS, botFor, face, line as botLine } from './bots.js';
 import * as fx from './fx.js';
@@ -145,8 +145,10 @@ function currentPick() {
 const CLOCKS = [0, 1, 3, 5, 10, 15];   // minutes each for the whole game, 0 = no clock
 const nextColor = () => (S.pick.color === 'auto' ? other(S.lastColor) : S.pick.color);
 
-const beaten = games => games.filter(g => g.score === 1).reduce((m, g) => Math.max(m, g.elo), 0);
+const rated = () => S.games.filter(g => !g.coach);         // coach games never count towards the rating or records
+const beaten = games => games.filter(g => g.score === 1 && !g.coach).reduce((m, g) => Math.max(m, g.elo), 0);
 
+const COACH_NOTE = '<p class="sub note">A comment on every move, and you can take moves back. No clock, no rating change.</p>';
 function odds(elo) {
   const p = S.player, chance = Math.round(100 / (1 + 10 ** ((elo - p.r) / 400)));
   return `<div><b>${chance}%</b>chance you win</div><div><b>${signed(afterGame(p, elo, 1).delta)}</b>if you win</div><div><b>${signed(afterGame(p, elo, 0).delta)}</b>if you lose</div>`;
@@ -163,7 +165,7 @@ function renderSetup() {
 }
 
 function renderHome() {
-  const p = S.player, n = S.games.length, elo = currentPick();
+  const p = S.player, n = rated().length, elo = currentPick(), coachOn = !!S.pick.coach;
   const name = { easier: 'Easier', even: 'Even', harder: 'Harder' };
   panel(`<div class="two"><div class="col"><div class="top"><div class="rating"><small>Your rating</small><span id="num">${Math.round(p.r)}</span></div>
       <p class="sub" style="text-align:right">${isSettled(p) ? `Best since placement ${S.peak || Math.round(p.r)}` : `Placement game ${p.games + 1} of 5`}${beaten(S.games) ? `<br>Strongest bot beaten ${beaten(S.games)}` : ''}</p></div>
@@ -172,14 +174,15 @@ function renderHome() {
       <div class="seg">${suggestOpponents(p).map(o => `<button data-act="pick" data-id="${o.id}" aria-pressed="${S.pick.mode === o.id}"><span class="pick">${face(botFor(o.elo), S.pick.mode === o.id ? 'happy' : 'calm')}<span>${name[o.id]}<b>${o.elo}</b></span></span></button>`).join('')}</div></div>
     <div class="field"><div><label for="elo">Or set the exact Elo</label><span class="exact"><span id="eloFace">${face(botFor(elo))}</span><output id="eloOut">${elo}</output></span></div>
       <input type="range" id="elo" min="300" max="2200" step="25" value="${elo}"></div>
-    <div class="odds" id="odds">${odds(elo)}</div>
+    <div class="odds" id="odds">${coachOn ? COACH_NOTE : odds(elo)}</div>
     <div class="seg">${[['w', 'White'], ['b', 'Black'], ['auto', 'Take turns']].map(([k, t]) => `<button data-act="color" data-id="${k}" aria-pressed="${S.pick.color === k}">${t}</button>`).join('')}</div>
-    </div><div class="timer"><span>Minutes each</span><div class="seg">${CLOCKS.map(m => `<button data-act="clock" data-id="${m}" aria-pressed="${(S.pick.clock || 0) === m}">${m || 'Off'}</button>`).join('')}</div></div>
+    </div><div class="opts"><div class="timer"><span>Coach</span><div class="seg">${[['', 'Off'], ['1', 'On']].map(([v, t]) => `<button data-act="coach" data-id="${v}" aria-pressed="${!!v === coachOn}">${t}</button>`).join('')}</div></div>
+    <div class="timer ${coachOn ? 'dim' : ''}"><span>Minutes each</span><div class="seg">${CLOCKS.map(m => `<button data-act="clock" data-id="${m}" aria-pressed="${(coachOn ? 0 : S.pick.clock || 0) === m}" ${coachOn ? 'disabled' : ''}>${m || 'Off'}</button>`).join('')}</div></div></div>
     <button class="btn go" data-act="play">Play ${botFor(elo).name} as ${long(nextColor())}</button></div>
     ${footer()}`);
   $('elo').oninput = e => {
     S.pick = { ...S.pick, mode: 'exact', elo: +e.target.value };
-    $('eloOut').textContent = S.pick.elo; const b = botFor(S.pick.elo); $('eloFace').innerHTML = face(b); $('who').innerHTML = `${b.name}. <span class="sub">${b.about}</span>`; $('odds').innerHTML = odds(S.pick.elo);
+    $('eloOut').textContent = S.pick.elo; const b = botFor(S.pick.elo); $('eloFace').innerHTML = face(b); $('who').innerHTML = `${b.name}. <span class="sub">${b.about}</span>`; $('odds').innerHTML = coachOn ? COACH_NOTE : odds(S.pick.elo);
     document.querySelectorAll('[data-act=pick]').forEach(b => b.setAttribute('aria-pressed', false));
     document.querySelector('.go').textContent = `Play ${b.name} as ${long(nextColor())}`;
   };
@@ -203,12 +206,12 @@ for (const ev of ['fullscreenchange', 'webkitfullscreenchange']) document.addEve
   document.querySelectorAll('[data-act=full]').forEach(b => { b.textContent = isFull() ? 'Exit full screen' : 'Full screen'; });
 });
 document.addEventListener('touchend', async () => { if (slipped && !isFull()) { slipped = false; try { await enterFull(); } catch { wantFull = false; } } }, true);
-const footer = () => `<div class="foot">${view === 'game' ? '' : '<button class="link" data-act="progress">Your progress</button>'}${fullLink()}${view === 'home' ? '<button class="link" data-act="look">Board style</button>' : ''}<button class="link" data-act="sound">Sound ${S.sound ? 'on' : 'off'}</button></div>${warnings()}`;
+const footer = () => `<div class="foot">${view === 'game' ? '' : '<button class="link" data-act="progress">Progress</button>'}${fullLink()}${view === 'home' ? '<button class="link" data-act="look">Style</button>' : ''}<button class="link" data-act="sound">Sound ${S.sound ? 'on' : 'off'}</button></div>${warnings()}`;
 const askInstall = self === top && !installed && /iPad|iPhone|Macintosh/.test(navigator.userAgent) && navigator.maxTouchPoints > 1;
 const warnings = () => `${askInstall && view === 'home' ? '<p class="warn">For a bigger board with no Safari bars: tap Share in Safari, then Add to Home Screen, and play from that icon.</p>' : ''}${store.saving ? '' : '<p class="warn">This browser is not saving your games. Copy your backup code from Your progress before you close this page.</p>'}
   ${engineError ? `<p class="warn">${esc(engineError)} Reload the page to try again.</p>` : ''}`;
 
-function panel(html) { $('app').dataset.view = view; $('panel').innerHTML = html; $('panel').scrollTop = 0; }
+function panel(html) { $('app').dataset.view = view; $('app').dataset.coach = view === 'game' && S.current?.coach ? 1 : ''; $('panel').innerHTML = html; $('panel').scrollTop = 0; }
 
 /* ---------- Board style ---------- */
 const BOARDS = { cobalt: ['Cobalt', '#f0f2fa', '#7f97ea'], walnut: ['Walnut', '#ecdcc0', '#ad7a50'], slate: ['Slate', '#d5d9e0', '#717a8c'], mint: ['Mint', '#e8f3ea', '#62a588'], grape: ['Grape', '#e9e0f7', '#8d6cc4'], ice: ['Ice', '#ebf5f8', '#74afc4'] };
@@ -233,14 +236,15 @@ function startGame() {
   const color = nextColor();
   S.lastColor = color; getCoach().then(c => c.forget(), () => {});
   S.current = { id: Date.now(), color, elo: currentPick(), moves: [], before: Math.round(S.player.r), times: [] };
-  if (S.pick.clock) S.current.time = { w: S.pick.clock * 6e4, b: S.pick.clock * 6e4 };
+  tips = { ply: -1 };
+  if (S.pick.coach) S.current.coach = true; else if (S.pick.clock) S.current.time = { w: S.pick.clock * 6e4, b: S.pick.clock * 6e4 };
   store.save(S); say('hi', 'happy'); chess = new Chess(); cg.cancelPremove(); cg.selectSquare(null); view = 'game'; armed = 0; startedAt = Date.now();
   renderGame(); boardForGame(); if (chess.turn() !== color) botTurn();
 }
 function boardForGame() {
   const g = S.current;
   if (chess.turn() === g.color && turn.ply !== g.moves.length) turn = { ply: g.moves.length, at: Date.now() };
-  show(chess, { orient: g.color, mover: g.color, lastMove: g.moves.at(-1), onMove: playerMove });
+  show(chess, { orient: g.color, mover: g.color, lastMove: g.moves.at(-1), onMove: playerMove, shapes: g.coach ? coachShapes(g) : [] });
   bars(chess, g, chess.turn() !== g.color); drawClocks();
 }
 function renderGame() {
@@ -248,7 +252,7 @@ function renderGame() {
   const g = S.current, h = chess.history();
   const rows = []; for (let i = 0; i < h.length; i += 2) rows.push(`<span>${i / 2 + 1}</span><b class="${i === h.length - 1 ? 'on' : ''}">${h[i]}</b><b class="${i + 1 === h.length - 1 ? 'on' : ''}">${h[i + 1] ?? ''}</b>`);
   const early = g.moves.length < 4;
-  panel(`<div class="status"><h1>${chess.turn() === g.color ? 'Your move' : 'Bot is thinking'}</h1></div><p class="chat" id="chat">${esc(chat.text)}</p>
+  panel(`<div class="status"><h1>${chess.turn() === g.color ? 'Your move' : 'Bot is thinking'}</h1></div>${g.coach ? coachCards(g) : `<p class="chat" id="chat">${esc(chat.text)}</p>`}
     <div class="moves" id="moves">${rows.join('') || '<span style="grid-column:1/-1">Moves show up here</span>'}</div>
     <div class="gamefoot"><button class="btn plain small" data-act="${early ? 'cancel' : 'resign'}">${early ? 'Cancel game' : 'Resign'}</button>${footer()}</div>`);
   requestAnimationFrame(() => { const m = $('moves'); if (m) m.scrollTop = 1e6; });
@@ -287,7 +291,8 @@ document.addEventListener('visibilitychange', () => { if (document.hidden && S.c
 function playerMove(uci) {
   const g = S.current; if (!g || chess.turn() !== g.color) return;
   (g.times ??= [])[g.moves.length] = turn.ply === g.moves.length ? Math.round((Date.now() - turn.at) / 1000) : 0;
-  commit(uci); if (S.current) botTurn();
+  const fen = chess.fen(), ply = g.moves.length;
+  commit(uci); if (S.current) (g.coach ? coachMine(g, fen, ply) : botTurn());
 }
 function commit(uci) {
   const g = S.current, m = chess.move(split(uci));
@@ -311,12 +316,13 @@ async function botTurn() {
     const spare = g.time ? g.time[chess.turn()] / 45 : 1e9;         // short of time, it moves faster
     await sleep(Math.max(0, Math.min(want, spare) - (performance.now() - t0)));
     if (S.current !== g || g.moves.length !== ply) return;          // resigned or changed meanwhile
+    const fen = chess.fen();
     commit(uci);
-    if (S.current) { headStart(g); cg.playPremove(); }
+    if (S.current) { headStart(g); if (g.coach) coachTheirs(g, fen, ply); else cg.playPremove(); }
   } catch (e) { console.error(e); engineError = 'The chess engine stopped.'; if (view === 'game') renderGame(); }
 }
 function finish(score, reason) {
-  const g = S.current, before = S.player, after = afterGame(before, g.elo, score);
+  const g = S.current, before = S.player, after = g.coach ? { ...before, delta: 0 } : afterGame(before, g.elo, score);
   const { delta, ...player } = after;
   S.player = player;
   const game = { ...g, date: Date.now(), score, reason, delta, rating: Math.round(player.r) };
@@ -330,19 +336,58 @@ function finish(score, reason) {
   renderResult(true); analyse(game);
 }
 
+/* ---------- Coach mode ---------- */
+// Every move, his and the bot's, gets a rating, a reason and an arrow. After a bad move the bot waits
+// while he decides whether to take it back. `tips` holds what is on screen now; nothing here is saved.
+let tips = { ply: -1 };
+const GLYPH = { best: '★', good: '✓', ok: '✓', slip: '?!', mistake: '?', blunder: '??' };
+const TINT = { best: '#0d9f78', good: '#0d9f78', ok: '#0d9f78', slip: '#d9a400', mistake: '#ff7a3d', blunder: '#e23b30' };
+const judgeAt = async (g, fen, ply, mine) => {
+  const before = ply ? replay(g.moves, ply).history({ verbose: true }).at(-1) : null;
+  return judge({ fen, uci: g.moves[ply], prevTo: before?.captured ? before.to : null, mine, name: botFor(g.elo).name }, await getCoach());
+};
+async function coachMine(g, fen, ply) {
+  tips = { ply, mine: { wait: true } }; renderGame();
+  let v = null; try { v = await judgeAt(g, fen, ply, true); } catch (e) { console.error(e); }
+  if (S.current !== g || g.moves.length !== ply + 1) return;
+  tips = { ply, mine: v, fen, ask: !!v && /mistake|blunder/.test(v.label) };
+  if (S.sound && v) sound.play(tips.ask ? 'wrong' : v.label === 'best' ? 'right' : '');
+  renderGame(); boardForGame();
+  if (tips.ask) return;                                            // his choice first
+  await sleep(1100); if (S.current === g && g.moves.length === ply + 1) botTurn();
+}
+async function coachTheirs(g, fen, ply) {
+  const keep = tips.mine; let v = null;
+  try { v = await judgeAt(g, fen, ply, false); } catch (e) { console.error(e); }
+  if (S.current !== g || g.moves.length !== ply + 1) return;
+  tips = { ply, mine: keep, theirs: v }; renderGame(); boardForGame();
+}
+function coachShapes(g) {
+  const now = tips.ply === g.moves.length - 1 ? (tips.theirs || tips.mine) : null; if (!now?.label) return [];
+  const list = tips.better ? [arrow(tips.mine.best, 'good')] : now.arrows.map(([a, b, k]) => arrow(a + b, k));
+  return [...list, { orig: now.to, label: { text: GLYPH[now.label], fill: TINT[now.label] } }];
+}
+function coachCards(g) {
+  const bot = botFor(g.elo), row = (who, v, extra = '') => (!v ? '' : `<div class="tip"><p><b>${who}</b>${v.wait ? '' : ` <span class="tag ${v.label}">${LABEL[v.label]}</span>`}</p><p>${v.wait ? 'Looking at your move' : esc(v.text)}</p>${extra}</div>`);
+  if (!tips.mine && !tips.theirs) return `<div class="tip"><p><b>Coach</b></p><p>Play a move and I will tell you what I think of it. I will explain what ${bot.name} is up to as well.</p></div>`;
+  const ask = tips.ask ? `${tips.better ? `<p>${esc(tips.mine.better)}</p>` : ''}<div class="row"><button class="btn small" data-act="takeback">Take it back</button><button class="btn plain small" data-act="keep">Keep it</button>${tips.better ? '' : '<button class="btn plain small" data-act="bettermove">What was better?</button>'}</div>` : '';
+  return `<div class="tips">${row('You', tips.mine, ask)}${row(bot.name, tips.theirs)}</div>`;
+}
+
 /* ---------- Result ---------- */
 // The one-tap next opponent: an even one, or a step up after a win and a step down after a loss.
 function nextFor(g) { const near = suggestOpponents(S.player); return near[1].elo !== g.elo ? near[1] : near[g.score === 1 ? 2 : 0]; }
 function renderResult(animate) {
-  const { game: g, from } = last, rv = g.review, k = S.games.indexOf(g), prev = S.games[k - 1];
+  const { game: g, from } = last, rv = g.review, k = S.games.indexOf(g), prev = S.games.slice(0, k).findLast(x => !x.coach);
   const title = g.score === 1 ? 'You won' : g.score ? 'Draw' : g.reason === 'Resigned' ? 'You resigned' : 'You lost';
-  const n = Math.min(3, rv?.moments.length), record = g.score === 1 && beaten(S.games.slice(0, k)) && g.elo > beaten(S.games.slice(0, k));
-  const place = k === S.games.length - 1 ? S.player.games : 9;      // how far through the five placement games
+  const n = Math.min(3, rv?.moments.length), record = !g.coach && g.score === 1 && beaten(S.games.slice(0, k)) && g.elo > beaten(S.games.slice(0, k));
+  const place = !g.coach && k === S.games.length - 1 ? S.player.games : 9;      // how far through the five placement games
   const next = nextFor(g);
   const count = (v, label, sub = '') => `<div><b>${v}</b>${label}${sub}</div>`;
   panel(`<div class="two"><div class="col"><div><h1>${title}</h1><p class="sub">${record ? `Strongest bot you have beaten: ${g.elo}` : `${g.reason === 'Resigned' ? `Rated game against ${g.elo}` : /^(Out|The bot)/.test(g.reason) ? esc(g.reason) + '.' : `${esc(g.reason)} against ${botFor(g.elo).name} ${g.elo}`}`}</p></div>
     ${last.chat ? `<div class="says">${face(botFor(g.elo), last.chat.mood)}<p>${esc(last.chat.text)}</p></div>` : ''}
-    <div class="top"><div class="rating"><small>Your rating</small><span id="num">${animate ? from : g.rating}</span></div><span class="delta ${g.delta > 0 ? 'up' : ''}">${signed(g.delta)}</span></div>
+    <div class="top"><div class="rating"><small>Your rating</small><span id="num">${animate ? from : g.rating}</span></div>${g.coach ? '' : `<span class="delta ${g.delta > 0 ? 'up' : ''}">${signed(g.delta)}</span>`}</div>
+    ${g.coach ? '<p class="sub">Coach game, so your rating stays the same.</p>' : ''}
     ${place < 5 ? `<p class="sub">Placement game ${place} of 5. Changes are big at first, then get smaller.</p>` : place === 5 ? '<p class="sub">Placement done. Changes get smaller from here.</p>' : ''}</div>
     <div class="col">${rv ? `${graph(g)}<div class="counts">${count(rv.counts.blunder, 'blunder' + (rv.counts.blunder === 1 ? '' : 's'))}${count(rv.counts.mistake, 'mistake' + (rv.counts.mistake === 1 ? '' : 's'))}${count(rv.hung, `piece${rv.hung === 1 ? '' : 's'} hung`, prev?.hung != null ? `, last game ${prev.hung}` : '')}</div>
       <button class="btn" data-act="review">${g.score === 1 ? 'Review your win' : n ? `Fix ${n === 1 ? 'your biggest mistake' : `${n} mistakes`}` : 'See the game review'}</button>`
@@ -629,13 +674,13 @@ function resume() {                                // pick up an unfinished game
 
 /* ---------- Progress ---------- */
 function line(vals, lo, hi) { const n = vals.length - 1 || 1; return vals.map((v, i) => `${(i / n * 100).toFixed(2)},${((hi - v) / (hi - lo) * 100).toFixed(2)}`).join(' '); }
-const history = () => (S.games.length ? [S.games[0].before, ...S.games.map(g => g.rating)] : []);
+const history = () => { const G = rated(); return G.length ? [G[0].before, ...G.map(g => g.rating)] : []; };
 function miniChart() {
   const v = history(), lo = Math.min(...v) - 20, hi = Math.max(...v) + 20;
   return `<svg viewBox="0 0 100 100" preserveAspectRatio="none" style="height:64px;width:100%;overflow:visible" role="img" aria-label="Rating over your games"><polyline points="${line(v, lo, hi)}" fill="none" stroke="#ff7a3d" stroke-width="4" stroke-linejoin="round" stroke-linecap="round" vector-effect="non-scaling-stroke"/></svg>`;
 }
 function renderProgress() {
-  const el = $('progress'), G = S.games, v = history(), wins = G.filter(g => g.score === 1);
+  const el = $('progress'), G = rated(), v = history(), wins = G.filter(g => g.score === 1);
   const lo = Math.floor((Math.min(...v) - 30) / 50) * 50, hi = Math.ceil((Math.max(...v) + 30) / 50) * 50;
   const step = Math.max(50, Math.ceil((hi - lo) / 5 / 50) * 50), ticks = []; for (let t = lo; t <= hi; t += step) ticks.push(t);
   const y = t => (hi - t) / (hi - lo) * 100;
@@ -646,10 +691,10 @@ function renderProgress() {
   el.innerHTML = `<header><div class="wrap"><div class="top"><div class="rating"><small>Your rating</small>${S.player ? Math.round(S.player.r) : '–'}</div><button class="btn small" data-act="close">Back to the board</button></div>
       ${G.length ? `<div class="chart">${ticks.map(t => `<i class="gl" style="top:${y(t)}%"></i><span class="y" style="top:${y(t)}%">${t}</span>`).join('')}<svg viewBox="0 0 100 100" preserveAspectRatio="none" role="img" aria-label="Rating after each game"><polyline points="${line(v, lo, hi)}" fill="none" stroke="#fff" stroke-width="4" stroke-linejoin="round" vector-effect="non-scaling-stroke"/></svg><i class="end" style="left:100%;top:${y(v.at(-1))}%"></i></div><p class="sub" style="margin-left:46px">Rating after each game, ${G.length} so far</p>` : '<p class="say" style="margin-top:20px">Play your first game and your rating line starts here.</p>'}</div></header>
     <div class="body"><div class="wrap">
-    ${G.length ? `<div class="stats"><div><b>${S.peak || '–'}</b><span>best since placement</span></div><div><b>${wins.length ? Math.max(...wins.map(g => g.elo)) : '–'}</b><span>strongest bot beaten</span></div><div><b>${wins.length}–${G.filter(g => g.score === 0).length}–${G.filter(g => g.score === .5).length}</b><span>won, lost, drawn</span></div><div><b>${avg(errs.slice(-5))}</b><span>mistakes a game, last 5</span></div></div>
+    ${S.games.length ? `<div class="stats"><div><b>${S.peak || '–'}</b><span>best since placement</span></div><div><b>${wins.length ? Math.max(...wins.map(g => g.elo)) : '–'}</b><span>strongest bot beaten</span></div><div><b>${wins.length}–${G.filter(g => g.score === 0).length}–${G.filter(g => g.score === .5).length}</b><span>won, lost, drawn</span></div><div><b>${avg(errs.slice(-5))}</b><span>mistakes a game, last 5</span></div></div>
       <div class="cols"><div><h2>Mistakes per game</h2>${errs.length ? `<div class="cells" role="img" aria-label="Mistakes in each of the last ${errs.length} games">${errs.map(e => `<i style="height:${e / top * 100}%"></i>`).join('')}</div><p style="color:var(--soft);margin-top:8px">Most recent on the right. Tallest bar is ${top}.</p>` : '<p>Shows up after your first review.</p>'}</div>
       <div><h2>Your most common mistakes</h2>${list.length ? list.map(([t, n]) => `<div class="barrow"><span>${esc(THEMES[t]?.name || t)}</span><i style="width:${n / list[0][1] * 100}%"></i><span>${n}</span></div>`).join('') + `<p style="margin-top:14px">${esc(THEMES[list[0][0]]?.tip || '')}</p>` : '<p>Nothing yet. Big mistakes get counted here by type.</p>'}</div></div>
-      <div class="games"><h2>Past games</h2>${G.slice(-40).reverse().map(g => `<div class="game"><b>${g.score === 1 ? 'Won' : g.score ? 'Draw' : 'Lost'}</b><span>against ${g.elo}, as ${long(g.color)}<br><span style="color:var(--soft)">${new Date(g.date).toLocaleDateString(undefined, { month: 'short', day: 'numeric' })}, ${Math.ceil(g.moves.length / 2)} moves</span></span><b class="${g.delta < 0 ? 'dn' : 'up'}">${signed(g.delta)}</b><button class="btn plain small" data-act="old" data-id="${g.id}">Review</button></div>`).join('')}</div>` : ''}
+      <div class="games"><h2>Past games</h2>${S.games.slice(-40).reverse().map(g => `<div class="game"><b>${g.score === 1 ? 'Won' : g.score ? 'Draw' : 'Lost'}</b><span>${g.coach ? 'coach game, ' : ''}against ${g.elo}, as ${long(g.color)}<br><span style="color:var(--soft)">${new Date(g.date).toLocaleDateString(undefined, { month: 'short', day: 'numeric' })}, ${Math.ceil(g.moves.length / 2)} moves</span></span><b class="${g.delta < 0 ? 'dn' : 'up'}">${g.coach ? '' : signed(g.delta)}</b><button class="btn plain small" data-act="old" data-id="${g.id}">Review</button></div>`).join('')}</div>` : ''}
     <div class="backup"><h2 style="margin:0">Backup code</h2><p>Your games are saved only on this device. Copy this code somewhere safe, or paste one here to bring your games back.</p>
       <textarea id="code" aria-label="Backup code" autocapitalize="off" autocorrect="off" spellcheck="false" placeholder="Paste a backup code">${S.player ? store.toCode(S) : ''}</textarea>
       <div class="row"><button class="btn plain small" data-act="copy">Copy code</button><button class="btn plain small" data-act="restore">Load this code</button></div><p id="codeMsg" role="status"></p></div>
@@ -666,6 +711,13 @@ const acts = {
   color(id) { S.pick = { ...S.pick, color: id }; store.save(S); renderHome(); },
   play: startGame,
   quick(e) { reel++; R = P = null; const keep = S.pick; S.pick = { ...keep, mode: 'exact', elo: +e }; startGame(); S.pick = keep; store.save(S); },
+  coach(v) { S.pick = { ...S.pick, coach: !!v }; store.save(S); renderHome(); },
+  takeback() {
+    const g = S.current; g.moves.length = tips.ply; (g.times ??= []).length = Math.min(g.times.length, tips.ply);
+    chess = replay(g.moves); tips = { ply: -1 }; store.save(S); renderGame(); boardForGame();
+  },
+  keep() { tips.ask = false; renderGame(); boardForGame(); botTurn(); },
+  bettermove() { tips.better = true; renderGame(); show(new Chess(tips.fen), { orient: S.current.color, shapes: [arrow(tips.mine.best, 'good')] }); },
   cancel() { if (Date.now() - startedAt < 700) return; S.current = null; store.save(S); goHome(); },
   resign(_, b) {
     const gap = Date.now() - armed; if (gap < 350) return;            // one clumsy double tap must not resign

@@ -660,6 +660,94 @@ function whyMiss(c, san) {
   return `After ${san} they can answer ${reply}, and your winning chances are ${pc(c.winAfter)}% instead of ${pc(c.winBefore)}%.`;
 }
 
+// ---- Coach mode: one comment per move, as the game is played ------------------------
+// Each phrase below is checked on the board before it is used, so the coach never claims
+// something that is not there. It completes the sentence "Nf3 ...".
+function reason(fen, uci, line, prevTo) {
+  const before = at(fen), me = before.turn(), was = before.inCheck() ? [] : inDanger(fen, me), ch = at(fen), m = play(ch, uci); if (!m) return '';
+  if (ch.isCheckmate()) return 'is checkmate';
+  const name = NAME[m.piece], afterFen = ch.fen();
+  if (m.promotion) return `makes a new ${NAME[m.promotion]}`;
+  if (m.captured) {
+    const gain = captureGain(at(fen), uci), took = NAME[m.captured];
+    if (prevTo === m.to && gain >= 0) return `takes back the ${took} on ${m.to}`;
+    if (gain >= VAL[m.captured]) return `takes the ${took} on ${m.to} for free`;
+    if (gain > 0) return `wins ${points(gain)} on ${m.to}, even if it is taken back`;
+    if (gain === 0) return `trades ${article(name)} for ${article(took)}`;
+  }
+  if (/^O-O/.test(m.san)) return 'tucks the king away and brings a rook into play';
+  if (before.inCheck()) return 'gets out of check';
+  const fork = line && findFork(fen, line); if (fork) return `attacks the ${NAME[fork.also.type]} on ${fork.also.square} and the ${NAME[fork.hit.type]} on ${fork.hit.square} at once`;
+  // Something of the mover's was in danger and now it is not.
+  const still = pieces(ch, me).filter(p => p.type !== 'k' && exchange(ch, p.square) >= 1).map(p => p.square);
+  if (was.includes(m.from) && !still.includes(m.to)) return `gets the ${name} out of danger`;
+  const saved = was.find(q => q !== m.from && !still.includes(q)); if (saved) return `takes care of the ${NAME[before.get(saved).type]} on ${saved}, which was in danger`;
+  if (still.includes(m.to)) return '';
+  // A real threat: the moved piece could win something next move.
+  if (!ch.inCheck()) {
+    const next = flipped(afterFen), hits = pieces(ch, other(me)).filter(p => p.type !== 'k' && ch.attackers(p.square, me).includes(m.to) && captureGain(next, m.to + p.square) >= 1).sort((a, b) => VAL[b.type] - VAL[a.type]);
+    if (hits[0]) return `attacks the ${NAME[hits[0].type]} on ${hits[0].square}`;
+  } else return 'gives check';
+  const home = me === 'w' ? '1' : '8';
+  if ('nb'.includes(m.piece) && m.from[1] === home) return `brings a ${name} into the game`;
+  if (m.piece === 'p' && ['d4', 'e4', 'd5', 'e5'].includes(m.to)) return 'takes space in the centre';
+  if (m.piece === 'r' && !pieces(ch, me).some(p => p.type === 'p' && p.square[0] === m.to[0]) && m.from[0] !== m.to[0]) return 'puts the rook on a file with none of its own pawns in the way';
+  if (m.piece === 'p' && pieces(at(fen), me).filter(p => 'nb'.includes(p.type) && p.square[1] === home).some(p => at(fen).moves({ square: p.square }).length < ownMoves(afterFen, p.square, me))) return 'opens a path for a piece behind it';
+  return still.length ? '' : 'keeps everything protected';
+}
+const ownMoves = (fen, square, me) => { const ch = at(fen); return (ch.turn() === me || ch.inCheck() ? ch : flipped(fen)).moves({ square }).length; };
+
+/** Judge one move right after it is played. `mine`: the player's move, otherwise the bot's.
+ *  -> { ply info: label, san, text, winBefore, win (player's %), best, bestSan, arrows: [[from, to, 'bad'|'good']] } */
+export async function judge({ fen, uci, prevTo = null, mine, name = 'The bot' }, engine) {
+  let b = await look(engine, fen, FIRST_PASS_NODES);
+  const ch = at(fen), me = ch.turn(), m = play(ch, uci), afterFen = ch.fen();
+  let a = await look(engine, afterFen, FIRST_PASS_NODES);
+  const isBest = uci === b.pv[0] || a.ended === 'checkmate';
+  let loss = isBest ? 0 : Math.max(0, b.win - (100 - a.win));
+  if (loss >= SLIP) {                                    // look harder before calling a move bad
+    b = await look(engine, fen, DEEP_NODES); if (!a.ended) a = await look(engine, afterFen, REPLY_NODES);
+    loss = uci === b.pv[0] ? 0 : Math.max(0, b.win - (100 - a.win));
+  }
+  const missedMate = b.mate === 1 && a.ended !== 'checkmate';
+  const label = missedMate && loss < MISTAKE ? 'slip' : labelOf(loss, uci === b.pv[0] || a.ended === 'checkmate');
+  const san = plain(m.san), best = b.pv[0], bestSan = plain(play(at(fen), best).san), why = reason(fen, uci, [uci, ...a.pv], prevTo);
+  const out = { label, san, best, bestSan, to: m.to, winBefore: pc(mine ? b.win : 100 - b.win), win: pc(mine ? 100 - a.win : a.win), arrows: [], text: '' };
+  const says = (s, w) => `${s} ${w}.`;
+
+  if (mine) {
+    if (['best', 'good', 'ok'].includes(label)) {
+      out.text = why ? says(san, why) : `${san} is fine here.`;
+      if (label === 'ok') { const w = reason(fen, best, b.pv, prevTo); out.text += w ? ` ${bestSan} was a little better: it ${w}.` : ` ${bestSan} was a little better.`; }
+    } else {
+      const note = explain({ fen, played: uci, best, bestLine: b.pv, replies: a.pv, mateBefore: b.mate, mateAfter: flipMate(a.mate), endedAs: a.ended, prevTo, winBefore: b.win, winAfter: 100 - a.win, matesInOne: b.mate === 1 ? 1 : 0 });
+      // Say what is wrong, not what the better move was: he may want to take it back and look for it.
+      out.text = note.vague || note.why.includes(bestSan) ? (missedMate ? 'There was a checkmate in one move here.' : /^missed/.test(note.theme) ? `There was a big chance here, and ${san} lets it go.` : `${san} takes your chance to win from ${out.winBefore}% to ${out.win}%.`) : note.why;
+      const w = reason(fen, best, b.pv, prevTo); out.better = w ? says(bestSan, w) : `${bestSan} was better.`;
+      if (a.pv[0] && !note.vague && !/^missed|line/.test(note.theme)) out.arrows.push([a.pv[0].slice(0, 2), a.pv[0].slice(2, 4), 'bad']);
+    }
+    return out;
+  }
+  // The bot's move. What matters to him: did it slip, and what does it threaten?
+  const you = ch.turn();
+  if (label === 'mistake' || label === 'blunder') {
+    const reply = a.pv[0], gain = reply ? captureGain(at(afterFen), reply) : 0, target = reply && ch.get(reply.slice(2, 4));
+    if (a.mate > 0) out.text = a.mate === 1 ? `${name} left a checkmate in one move. Can you see it?` : `${name} slipped. You can force checkmate in ${a.mate} moves from here.`;
+    else if (target && gain >= 1) { out.text = `${name}'s ${NAME[target.type]} on ${reply.slice(2, 4)} can be taken.`; out.arrows.push([reply.slice(0, 2), reply.slice(2, 4), 'good']); }
+    else out.text = `Your chance to win just went from ${out.winBefore}% to ${out.win}%. Look for a strong reply.`;
+    return out;
+  }
+  if (ch.inCheck()) { out.text = `${san} puts you in check.`; return out; }
+  const slipped = label === 'slip' ? `${san} helps you a little. ${bestSan} was stronger.` : '';
+  const took = m.captured && m.captured !== 'p' ? `${san} takes your ${NAME[m.captured]}. ` : '';
+  const danger = inDanger(afterFen, you).map(q => ({ q, type: ch.get(q).type })).sort((x, y) => VAL[y.type] - VAL[x.type])[0];
+  if (danger) {
+    const [taker] = captures(flipped(afterFen), danger.q), from = taker?.uci.slice(0, 2);
+    out.text = `${took}Watch your ${NAME[danger.type]} on ${danger.q}. Their ${NAME[ch.get(from).type]} on ${from} can take it.`; out.arrows.push([from, danger.q, 'bad']);
+  } else out.text = slipped ? took + slipped : took ? took.trim() : why ? says(san, why) : `${san} does not threaten anything right now.`;
+  return out;
+}
+
 /** Win chance (0-100) for the side to move. Used while he plays on from a position. */
 export async function chance(fen, engine) { return (await look(engine, fen, FIRST_PASS_NODES)).win; }
 

@@ -18,21 +18,21 @@ h1,h2{font:700 38px/1.05 var(--num);letter-spacing:.2px}
 h3{font-size:17px;font-weight:700}
 
 /* Layout: board beside panel; stacked when the screen is taller than wide */
-#app{height:100%;display:grid;grid-template-columns:auto minmax(0,1fr);--b:min(calc(100dvh - 16px),calc(100vw - 346px))}
+#app{height:100%;display:grid;grid-template-columns:auto minmax(0,1fr);grid-template-rows:minmax(0,1fr);--b:min(calc(100dvh - 16px),calc(100vw - 346px))}
 .stage{display:grid;align-content:center;padding:8px}
-#side{display:flex;flex-direction:column;background:var(--panel);color:var(--on)}
+#side{min-height:0;display:flex;flex-direction:column;background:var(--panel);color:var(--on)}
 #boardWrap{position:relative;width:var(--b);height:var(--b)}
 #board{width:100%;height:100%}
 #panel{flex:1;min-height:0;overflow-y:auto;-webkit-overflow-scrolling:touch;padding:24px clamp(16px,2vw,30px);display:flex;flex-direction:column;gap:20px}
 @media(max-aspect-ratio:1/1){
-  #app{grid-template-columns:minmax(0,1fr);grid-template-rows:auto minmax(0,1fr);--b:min(calc(100vw - 16px),calc(100dvh - 530px))}
+  #app{grid-template-columns:minmax(0,1fr);grid-template-rows:auto minmax(0,1fr);--b:min(calc(100vw - 16px),calc(100dvh - 562px))}
   /* The board is biggest while playing, and gives up a little room where there is more to read. */
   #app:is([data-view=game],[data-view=practice]){--b:min(calc(100vw - 16px),calc(100dvh - 310px))}
   #app[data-view=practice]{--b:min(calc(100vw - 16px),calc(100dvh - 500px))}#app[data-view=practice] #panel{padding-block:10px;gap:10px}
   #app:is([data-view=review],[data-view=result]){--b:min(calc(100vw - 16px),calc(100dvh - 450px))}
-  #app[data-view=game] #panel{padding-block:6px;gap:8px}
+  #app[data-view=game] #panel{padding-block:6px;gap:8px}#app[data-coach="1"]{--b:min(calc(100vw - 16px),calc(100dvh - 470px))!important}
   .stage{justify-content:center;padding:8px 8px 6px}
-  #panel .two{display:grid;grid-template-columns:minmax(0,2fr) minmax(0,3fr);gap:32px}#panel .two .col{gap:12px}#panel .two.half{grid-template-columns:repeat(2,minmax(0,1fr))}#panel .two:not(.half)+.foot{margin-top:-64px;width:38%}.two>.timer{grid-column:1;grid-row:2;flex-direction:column;align-items:stretch;gap:6px;align-self:end}.two>.timer~.go{grid-column:2;grid-row:3}.two:has(.timer){row-gap:14px!important}.two:has(.timer)>.col:nth-child(2){grid-row:1/3;grid-column:2}#panel{padding-block:16px}
+  #panel .two{display:grid;grid-template-columns:minmax(0,2fr) minmax(0,3fr);gap:32px}#panel .two .col{gap:12px}#panel .two.half{grid-template-columns:repeat(2,minmax(0,1fr))}#panel .two:not(.half)+.foot{margin-top:-64px;width:38%}.two>.opts{grid-column:1;grid-row:2;align-self:end}.opts .timer{flex-direction:column;align-items:stretch;gap:4px}.two>.opts~.go{grid-column:2;grid-row:3}.two:has(.opts){row-gap:14px!important}.two:has(.opts)>.col:nth-child(2){grid-row:1/3;grid-column:2}#panel{padding-block:16px}
 }
 @media(max-width:600px){#panel .two:not(.half)+.foot{margin-top:0;width:auto}#panel .two{display:flex}#app[data-view]{height:auto;min-height:100%;--b:calc(100vw - 16px)}.stage{padding:4px 8px}#panel{overflow:visible}}
 
@@ -91,6 +91,11 @@ input[type=range]::-moz-range-thumb{width:28px;height:28px;border-radius:50%;bac
 .two,.col{display:flex;flex-direction:column;gap:20px}
 .loading{margin:auto;color:var(--onsoft)}
 .warn{background:#fff;color:#12162a;border-radius:8px;padding:10px 14px;font-size:15px}
+
+/* Coach mode */
+.opts{display:grid;gap:10px}.timer.dim{opacity:.45}.note{grid-column:1/-1;font-size:16px;color:#fff}
+.tips{display:grid;gap:10px;flex:none}.tip{background:#fff;color:#12162a;border-radius:12px;padding:10px 14px;display:grid;gap:4px;line-height:1.35;font-weight:500;flex:none}
+.tip .tag{margin-left:4px}.tip .row{margin-top:6px}.tip .btn.plain{color:#fff}
 
 /* Bots */
 .face{width:44px;height:44px;display:block;overflow:visible}
@@ -186,5 +191,6 @@ input[type=range]::-moz-range-thumb{width:28px;height:28px;border-radius:50%;bac
 textarea{width:100%;height:96px;border:1px solid var(--line);border-radius:8px;background:var(--bg);padding:10px;font:14px/1.4 ui-monospace,Menlo,monospace;word-break:break-all}
 .backup{margin-top:36px;display:grid;gap:12px;max-width:640px}
 @media(max-width:700px){.cols{grid-template-columns:minmax(0,1fr)}.stats{grid-template-columns:repeat(2,minmax(0,1fr))}.game{grid-template-columns:50px minmax(0,1fr) 48px auto;gap:8px}.rating{font-size:84px}}
-@media(max-height:800px) and (min-aspect-ratio:1/1){#panel{padding-block:12px;gap:11px}.col{gap:10px}.col>svg{height:44px!important}.rating{font-size:80px}.seg button b{font-size:26px}.btn{min-height:50px;padding-block:10px}.graph{height:96px}}
+@media(max-height:900px) and (min-aspect-ratio:1/1){#panel{padding-block:12px;gap:11px}.col{gap:10px}.col>svg{height:44px!important}.rating{font-size:80px}.seg button b{font-size:26px}.btn{min-height:50px;padding-block:10px}.graph{height:96px}}
+@media(max-height:740px) and (min-aspect-ratio:1/1){#app[data-view=home] .col>svg{display:none}#app[data-view=home] .rating{font-size:56px}#app[data-view=home] .rating small{margin-bottom:2px}#app[data-view=home] .seg button{min-height:40px;padding-block:4px}#app[data-view=home] #panel{gap:8px}#app[data-view=home] .opts{gap:6px}}
 @media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}

@@ -1,6 +1,6 @@
 // Keeps the whole app on the device so it opens instantly and works offline.
 // tools/build-site.py fills in the version and the file list.
-const CACHE = 'rematch-a9e3326e71', FILES = ["./", "app.js", "bot.js", "bots.js", "coach.js", "engine-worker.js", "engine.js", "fx.js", "icon-180.png", "icon-192.png", "icon-512.png", "index.html", "manifest.webmanifest", "rating.js", "sound.js", "store.js", "style.css", "vendor/LICENSE-GPL3.txt", "vendor/chess.js", "vendor/chessground.css", "vendor/chessground.js", "vendor/pieces-modern.css", "vendor/stockfish-wasm.js", "vendor/stockfish.js"];
+const CACHE = 'rematch-e2d63da939', FILES = ["./", "app.js", "bot.js", "bots.js", "coach.js", "engine-worker.js", "engine.js", "fx.js", "icon-180.png", "icon-192.png", "icon-512.png", "index.html", "manifest.webmanifest", "rating.js", "sound.js", "store.js", "style.css", "vendor/LICENSE-GPL3.txt", "vendor/chess.js", "vendor/chessground.css", "vendor/chessground.js", "vendor/pieces-modern.css", "vendor/stockfish-wasm.js", "vendor/stockfish.js"];
 self.addEventListener('install', e => e.waitUntil(caches.open(CACHE).then(c => c.addAll(FILES.map(f => new Request(f, { cache: 'reload' })))).then(() => self.skipWaiting())));
 self.addEventListener('activate', e => e.waitUntil(caches.keys().then(ks => Promise.all(ks.filter(k => k.startsWith('rematch-') && k !== CACHE).map(k => caches.delete(k)))).then(() => self.clients.claim())));
 self.addEventListener('fetch', e => {

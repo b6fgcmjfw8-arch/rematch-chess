@@ -242,6 +242,7 @@ function startGame() {
   renderGame(); boardForGame(); if (chess.turn() !== color) botTurn();
 }
 function boardForGame() {
+  if (demo) return;                       // the coach is showing something on the board
   const g = S.current;
   if (chess.turn() === g.color && turn.ply !== g.moves.length) turn = { ply: g.moves.length, at: Date.now() };
   show(chess, { orient: g.color, mover: g.color, lastMove: g.moves.at(-1), onMove: playerMove, shapes: g.coach ? coachShapes(g) : [] });
@@ -255,7 +256,7 @@ function renderGame() {
   panel(`<div class="status"><h1>${chess.turn() === g.color ? 'Your move' : 'Bot is thinking'}</h1></div>${g.coach ? coachCards(g) : `<p class="chat" id="chat">${esc(chat.text)}</p>`}
     <div class="moves" id="moves">${rows.join('') || '<span style="grid-column:1/-1">Moves show up here</span>'}</div>
     <div class="gamefoot"><button class="btn plain small" data-act="${early ? 'cancel' : 'resign'}">${early ? 'Cancel game' : 'Resign'}</button>${footer()}</div>`);
-  requestAnimationFrame(() => { const m = $('moves'); if (m) m.scrollTop = 1e6; });
+  requestAnimationFrame(() => { const m = $('moves'); if (m) { m.scrollTop = 1e6; m.scrollLeft = 1e6; } });
 }
 // Chess clock: g.time holds the milliseconds each side has left for the whole game. It starts once
 // both sides have made a move, and waits while the board is out of sight (app closed, progress page open).
@@ -315,6 +316,7 @@ async function botTurn() {
     const want = ply < 6 ? 450 + Math.random() * 400 : forced ? 400 : 650 + Math.random() * 1100;
     const spare = g.time ? g.time[chess.turn()] / 45 : 1e9;         // short of time, it moves faster
     await sleep(Math.max(0, Math.min(want, spare) - (performance.now() - t0)));
+    while (demo && S.current === g) await sleep(150);
     if (S.current !== g || g.moves.length !== ply) return;          // resigned or changed meanwhile
     const fen = chess.fen();
     commit(uci);
@@ -322,6 +324,7 @@ async function botTurn() {
   } catch (e) { console.error(e); engineError = 'The chess engine stopped.'; if (view === 'game') renderGame(); }
 }
 function finish(score, reason) {
+  demo = null; reel++;
   const g = S.current, before = S.player, after = g.coach ? { ...before, delta: 0 } : afterGame(before, g.elo, score);
   const { delta, ...player } = after;
   S.player = player;
@@ -339,7 +342,7 @@ function finish(score, reason) {
 /* ---------- Coach mode ---------- */
 // Every move, his and the bot's, gets a rating, a reason and an arrow. After a bad move the bot waits
 // while he decides whether to take it back. `tips` holds what is on screen now; nothing here is saved.
-let tips = { ply: -1 };
+let tips = { ply: -1 }, demo = null;     // demo: 'mine' or 'theirs' while a better line is shown on the board
 const GLYPH = { best: '★', good: '✓', ok: '✓', slip: '?!', mistake: '?', blunder: '??' };
 const TINT = { best: '#0d9f78', good: '#0d9f78', ok: '#0d9f78', slip: '#d9a400', mistake: '#ff7a3d', blunder: '#e23b30' };
 const judgeAt = async (g, fen, ply, mine) => {
@@ -364,15 +367,28 @@ async function coachTheirs(g, fen, ply) {
 }
 function coachShapes(g) {
   const now = tips.ply === g.moves.length - 1 ? (tips.theirs || tips.mine) : null; if (!now?.label) return [];
-  const list = tips.better ? [arrow(tips.mine.best, 'good')] : now.arrows.map(([a, b, k]) => arrow(a + b, k));
-  return [...list, { orig: now.to, label: { text: GLYPH[now.label], fill: TINT[now.label] } }];
+  return [...now.arrows.map(([a, b, k]) => arrow(a + b, k)), { orig: now.to, label: { text: GLYPH[now.label], fill: TINT[now.label] } }];
 }
 function coachCards(g) {
-  const bot = botFor(g.elo), row = (who, v, extra = '') => (!v ? '' : `<div class="tip"><p><b>${who}</b>${v.wait ? '' : ` <span class="tag ${v.label}">${LABEL[v.label]}</span>`}</p><p>${v.wait ? 'Looking at your move' : esc(v.text)}</p>${extra}</div>`);
-  if (!tips.mine && !tips.theirs) return `<div class="tip"><p><b>Coach</b></p><p>Play a move and I will tell you what I think of it. I will explain what ${bot.name} is up to as well.</p></div>`;
-  const ask = tips.ask ? `${tips.better ? `<p>${esc(tips.mine.better)}</p>` : ''}<div class="row"><button class="btn small" data-act="takeback">Take it back</button><button class="btn plain small" data-act="keep">Keep it</button>${tips.better ? '' : '<button class="btn plain small" data-act="bettermove">What was better?</button>'}</div>` : '';
-  return `<div class="tips">${row('You', tips.mine, ask)}${row(bot.name, tips.theirs)}</div>`;
+  const bot = botFor(g.elo);
+  if (demo) return `<div class="tip"><p><b>${demo === 'mine' ? `Your better move: ${esc(tips.mine.better.san)}` : `Better for ${bot.name}: ${esc(tips.theirs.better.san)}`}</b></p><p>${esc(tips[demo].better.text)}</p><button class="btn small" data-act="enddemo">Back to the game</button></div>`;
+  if (!tips.mine && !tips.theirs) return `<div class="tip"><p><b>Coach</b></p><p>Play a move. I will tell you if it was good, why, and what was better. I will explain what ${bot.name} is up to as well.</p></div>`;
+  const head = (who, v) => `<p class="hd"><b>${who}: ${esc(v.san)}</b> <span class="tag ${v.label}">${LABEL[v.label]}</span></p>`;
+  const m = tips.mine, t = tips.theirs, again = side => `<button class="link" data-act="demo" data-id="${side}">Show me</button>`;
+  const mine = !m ? '' : m.wait ? '<div class="tip"><p><b>You</b></p><p>Looking at your move</p></div>' : `<div class="tip mine">${head('You', m)}<p>${esc(m.text)}</p>
+    ${m.better ? `<div class="alt"><p><b>Better: ${esc(m.better.san)}</b> <span>${m.better.win}% to win</span> ${again('mine')}</p><p>${esc(m.better.text)}</p></div>` : ''}
+    ${tips.ask ? '<div class="row"><button class="btn small" data-act="takeback">Take it back</button><button class="btn plain small" data-act="keep">Keep it</button></div>' : ''}</div>`;
+  const theirs = !t ? '' : `<div class="tip theirs">${head(bot.name, t)}<p>${esc(t.text)}</p>${t.better && /slip|mistake|blunder/.test(t.label) ? `<div class="alt"><p><b>Better for ${bot.name}: ${esc(t.better.san)}</b>${esc(t.better.short)}. ${again('theirs')}</p></div>` : ''}</div>`;
+  return `<div class="tips">${mine}${theirs}</div>`;
 }
+// Plays the better line on the board, then puts the real game back.
+async function showDemo(side) {
+  const v = tips[side]; if (!v?.better || !S.current) return;
+  demo = side; renderGame();
+  const film = runFilm(v.fen, v.better.line, 'good', null), mine = reel;
+  await film; if (mine !== reel) return; await sleep(1500); if (mine === reel) endDemo();
+}
+function endDemo() { demo = null; reel++; if (S.current) { renderGame(); boardForGame(); } }
 
 /* ---------- Result ---------- */
 // The one-tap next opponent: an even one, or a step up after a win and a step down after a loss.
@@ -464,10 +480,10 @@ let reel = 0, film = null;
 function sans(fen, moves) { const c = new Chess(fen); return moves.map(u => c.move(split(u)).san); }
 const filmRow = (fen, moves) => `<div class="film" id="film"><button data-act="replay" aria-label="Play again">Replay</button>${sans(fen, moves).map((t, k) => `<button data-act="frame" data-id="${k + 1}">${esc(t)}</button>`).join('')}</div>`;
 function frame(k) {
-  const { fen, moves, brush } = film, c = new Chess(fen); let mv, x;
+  const { fen, moves, brush } = film, c = new Chess(fen), g = R?.g || S.current; let mv, x;
   for (const u of moves.slice(0, k)) { x = c.move(split(u)); mv = u; }
-  show(c, { orient: R.g.color, lastMove: mv ?? film.prev, shapes: mv && k % 2 ? [arrow(mv, brush)] : [] });
-  bars(c, R.g);
+  show(c, { orient: g.color, lastMove: mv ?? film.prev, shapes: mv && k % 2 ? [arrow(mv, brush)] : [] });
+  bars(c, g);
   document.querySelectorAll('#film [data-act=frame]').forEach((b, n) => b.classList.toggle('on', n === k - 1));
   return { c, x };
 }
@@ -662,7 +678,7 @@ function browse(g, ply) {
 }
 function endReview() { R = null; goHome(); }
 function goHome() {
-  reel++; R = P = null;
+  reel++; demo = null; R = P = null;
   if (S.current) return resume();
   view = 'home'; chess = new Chess(); renderHome();
 }
@@ -713,11 +729,11 @@ const acts = {
   quick(e) { reel++; R = P = null; const keep = S.pick; S.pick = { ...keep, mode: 'exact', elo: +e }; startGame(); S.pick = keep; store.save(S); },
   coach(v) { S.pick = { ...S.pick, coach: !!v }; store.save(S); renderHome(); },
   takeback() {
-    const g = S.current; g.moves.length = tips.ply; (g.times ??= []).length = Math.min(g.times.length, tips.ply);
+    demo = null; reel++; const g = S.current; g.moves.length = tips.ply; (g.times ??= []).length = Math.min(g.times.length, tips.ply);
     chess = replay(g.moves); tips = { ply: -1 }; store.save(S); renderGame(); boardForGame();
   },
-  keep() { tips.ask = false; renderGame(); boardForGame(); botTurn(); },
-  bettermove() { tips.better = true; renderGame(); show(new Chess(tips.fen), { orient: S.current.color, shapes: [arrow(tips.mine.best, 'good')] }); },
+  keep() { demo = null; reel++; tips.ask = false; renderGame(); boardForGame(); botTurn(); },
+  demo: showDemo, enddemo: endDemo,
   cancel() { if (Date.now() - startedAt < 700) return; S.current = null; store.save(S); goHome(); },
   resign(_, b) {
     const gap = Date.now() - armed; if (gap < 350) return;            // one clumsy double tap must not resign

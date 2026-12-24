@@ -2,12 +2,13 @@
 import { Chess } from './vendor/chess.js';
 const KEY = 'rematch.v1';
 export let saving = true;           // false when the browser refuses to store data
-const blank = () => ({ v: 1, player: null, peak: 0, games: [], current: null, sound: true, pick: { mode: 'even', elo: 600, color: 'auto' }, lastColor: 'b' });
+const blank = () => ({ v: 1, player: null, peak: 0, games: [], deck: [], current: null, sound: true, pick: { mode: 'even', elo: 600, color: 'auto' }, lastColor: 'b' });
 const valid = d => d && d.v === 1 && Array.isArray(d.games);
 // Repair anything damaged instead of refusing to start.
 function clean(d) {
   const s = { ...blank(), ...d }, num = Number.isFinite;
   if (!num(s.player?.r) || !num(s.player?.rd)) s.player = null;
+  s.deck = Array.isArray(s.deck) ? s.deck.filter(c => c?.m?.fen && looksRight(c.moves) && c.m.accept) : [];
   if (!s.pick || !num(s.pick.elo)) s.pick = blank().pick;
   if (!'wb'.includes(s.lastColor || 'x')) s.lastColor = 'b';
   s.games = s.games.filter(g => g && looksRight(g.moves) && num(g.elo) && num(g.rating) && num(g.before));

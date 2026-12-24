@@ -100,6 +100,9 @@ input[type=range]::-moz-range-thumb{width:28px;height:28px;border-radius:50%;bac
 
 @media(min-width:601px) and (max-aspect-ratio:1/1){.tips{grid-template-columns:repeat(2,minmax(0,1fr));align-items:start}#app[data-coach="1"] .moves{display:none}#app[data-coach="1"] .gamefoot{margin-top:auto}}
 
+/* Practice */
+.go.row{flex-wrap:nowrap}.row>.btn.drill{flex:0 0 auto;width:auto;padding-inline:16px}.count{display:inline-block;min-width:24px;padding:0 7px;border-radius:12px;background:var(--hot);color:var(--hotink);font-size:15px;line-height:24px;text-align:center;text-decoration:none}
+
 /* Bots */
 .face{width:44px;height:44px;display:block;overflow:visible}
 .poke{background:none;padding:0;min-height:0;flex:none;border-radius:12px}.poke:active .face{transform:scale(.88) rotate(-6deg)}
@@ -194,7 +197,7 @@ input[type=range]::-moz-range-thumb{width:28px;height:28px;border-radius:50%;bac
 textarea{width:100%;height:96px;border:1px solid var(--line);border-radius:8px;background:var(--bg);padding:10px;font:16px/1.4 ui-monospace,Menlo,monospace;word-break:break-all}
 .backup{margin-top:36px;display:grid;gap:12px;max-width:640px}
 @media(max-width:700px){.cols{grid-template-columns:minmax(0,1fr)}.stats{grid-template-columns:repeat(2,minmax(0,1fr))}.game{grid-template-columns:50px minmax(0,1fr) 48px auto;gap:8px}.rating{font-size:84px}}
-@media(max-height:900px) and (min-aspect-ratio:1/1){#panel{padding-block:12px;gap:11px}.col{gap:10px}.col>svg{height:44px!important}.rating{font-size:80px}.seg button b{font-size:26px}.btn{min-height:50px;padding-block:10px}.graph{height:96px}}
+@media(max-height:900px) and (min-aspect-ratio:1/1){#panel{padding-block:12px;gap:11px}.foot{gap:4px 14px}.col{gap:10px}.col>svg{height:44px!important}.rating{font-size:80px}.seg button b{font-size:26px}.btn{min-height:50px;padding-block:10px}.graph{height:96px}}
 @media(max-height:740px) and (min-aspect-ratio:1/1){#app[data-view=home] .col>svg{display:none}#app[data-view=home] .rating{font-size:56px}#app[data-view=home] .rating small{margin-bottom:2px}#app[data-view=home] .seg button{min-height:40px;padding-block:4px}#app[data-view=home] #panel{gap:8px}#app[data-view=home] .opts{gap:6px}}
 @media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
 

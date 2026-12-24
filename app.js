@@ -179,13 +179,13 @@ function renderHome() {
     <div class="seg">${[['w', 'White'], ['b', 'Black'], ['auto', 'Take turns']].map(([k, t]) => `<button data-act="color" data-id="${k}" aria-pressed="${S.pick.color === k}">${t}</button>`).join('')}</div>
     </div><div class="opts"><div class="timer"><span>Coach</span><div class="seg">${[['', 'Off'], ['1', 'On']].map(([v, t]) => `<button data-act="coach" data-id="${v}" aria-pressed="${!!v === coachOn}">${t}</button>`).join('')}</div></div>
     <div class="timer ${coachOn ? 'dim' : ''}"><span>Minutes each</span><div class="seg">${CLOCKS.map(m => `<button data-act="clock" data-id="${m}" aria-pressed="${(coachOn ? 0 : S.pick.clock || 0) === m}" ${coachOn ? 'disabled' : ''}>${m || 'Off'}</button>`).join('')}</div></div></div>
-    <button class="btn go" data-act="play">Play ${botFor(elo).name} as ${long(nextColor())}</button></div>
+    <div class="go row"><button class="btn play" data-act="play">Play ${botFor(elo).name} as ${long(nextColor())}</button>${drillButton('btn plain drill')}</div></div>
     ${footer()}`);
   $('elo').oninput = e => {
     S.pick = { ...S.pick, mode: 'exact', elo: +e.target.value };
     $('eloOut').textContent = S.pick.elo; const b = botFor(S.pick.elo); $('eloFace').innerHTML = face(b); $('who').innerHTML = `${b.name}. <span class="sub">${b.about}</span>`; $('odds').innerHTML = coachOn ? COACH_NOTE : odds(S.pick.elo);
     document.querySelectorAll('[data-act=pick]').forEach(b => b.setAttribute('aria-pressed', false));
-    document.querySelector('.go').textContent = `Play ${b.name} as ${long(nextColor())}`;
+    document.querySelector('.play').textContent = `Play ${b.name} as ${long(nextColor())}`;
   };
   $('elo').onchange = () => store.save(S);
   show(new Chess(), { orient: nextColor() });
@@ -422,7 +422,7 @@ function renderResult(animate) {
     : analysing?.failed ? '<p>The review could not run for this game.</p><button class="btn" data-act="recheck">Try the review again</button>'
       : `<div class="field"><p id="chk">Checking every move</p><div class="meter"><i id="meter" style="width:${(analysing?.done || 0) * 100}%"></i></div></div>`}
     <div class="row"><button class="btn plain small" data-act="quick" data-id="${g.elo}">Rematch ${g.elo}</button><button class="btn plain small" data-act="quick" data-id="${next.elo}">Play ${next.elo} (${next.id})</button></div></div></div>
-    <div class="foot"><button class="link" data-act="home">Choose opponent</button><button class="link" data-act="progress">Your progress</button></div>${warnings()}`);
+    <div class="foot"><button class="link" data-act="home">Choose opponent</button>${drillButton('link')}<button class="link" data-act="progress">Progress</button></div>${warnings()}`);
   if (rv) bindGraph(g);
   if (animate) countUp(from, g.rating);
 }
@@ -446,13 +446,55 @@ async function analyse(g) {
       const rv = await analyseGame({ moves: g.moves, playerColor: g.color, result: g.score, elo: g.before, lastTip: gameBefore(g)?.tip }, await getCoach(), p => {
         job.done = p; const m = $('meter'); if (m) m.style.width = p * 100 + '%';
       });
-      g.review = rv; g.counts = rv.counts; g.themes = rv.moments.map(m => m.theme); g.hung = rv.hung; g.tip = rv.strategy?.id; store.save(S);
+      g.review = rv; addCards(g); g.counts = rv.counts; g.themes = rv.moments.map(m => m.theme); g.hung = rv.hung; g.tip = rv.strategy?.id; store.save(S);
     } catch (e) { console.error(e); job.failed = true; }
     if (view === 'result' && last?.game === g) renderResult(false);
     return g.review;
   })();
   return job.promise;
 }
+
+/* ---------- Practice from past mistakes ---------- */
+// Every mistake a review finds becomes a card. A card is finished once he solves it first try, without a
+// clue, on two different days. Practice never touches the rating.
+const DECK_MAX = 60, SET = 3;
+const today = () => { const d = new Date(); return `${d.getFullYear()}-${d.getMonth() + 1}-${d.getDate()}`; };
+function addCards(g) {
+  for (const m of g.review?.moments || []) {
+    if (S.deck.some(c => c.m.fen === m.fen)) continue;
+    S.deck.push({ m, moves: g.moves.slice(0, m.ply), color: g.color, elo: g.elo, date: g.date, label: g.review.labels.find(l => l.ply === m.ply)?.label || 'mistake', wins: 0, last: '' });
+  }
+  // Finished cards go first when the pile is full, then the oldest.
+  while (S.deck.length > DECK_MAX) S.deck.splice(Math.max(0, S.deck.findIndex(c => c.wins >= 2)), 1);
+}
+const pending = () => S.deck.filter(c => c.wins < 2), due = () => pending().filter(c => c.last !== today());
+function scoreCard(fen, clean) {
+  const c = S.deck.find(x => x.m.fen === fen); if (!c) return;
+  if (!clean) c.wins = 0; else if (c.last !== today() || !c.wins) c.wins++;
+  c.last = today(); store.save(S);
+}
+function startDrill() {
+  const pool = due().length ? due() : pending(); if (!pool.length) return;
+  // Kinds of mistake he makes most come first, with a little shuffle so sets differ.
+  const often = {}; pending().forEach(c => { often[c.m.theme] = (often[c.m.theme] || 0) + 1; });
+  const cards = pool.map(c => ({ c, k: often[c.m.theme] + Math.random() * 3 })).sort((a, b) => b.k - a.k).slice(0, SET).map(x => x.c);
+  reel++; P = null; $('progress').hidden = true;
+  R = { drill: true, cards, steps: [...cards.map(c => ({ kind: 'moment', m: c.m })), { kind: 'end' }], i: 0, ply: null, extra: [] };
+  R.state = R.steps.map(() => ({ stage: 'try', misses: 0, wrong: 0, clue: 0, text: '', side: 'best' }));
+  view = 'review'; toStep(0);
+}
+// The rest of the review code asks about "the game", so give it the game this card came from.
+function drillGame(i) {
+  const c = R.cards[Math.min(i, R.cards.length - 1)];
+  R.g = { color: c.color, elo: c.elo, moves: c.moves, times: [] }; R.rv = { labels: [{ ply: c.m.ply, label: c.label }], moments: [], evals: [] };
+}
+function drillEnd() {
+  const st = R.state.slice(0, -1), first = st.filter(x => x.stage === 'solved' && !x.told && !x.misses && !x.clue).length, left = due().length, elo = currentPick();
+  return `<h1>${first} of ${st.length} first try</h1><p class="say">${left ? `${left} more ${left === 1 ? 'position is' : 'positions are'} ready today.` : 'That is everything for today. Unfinished ones come back tomorrow.'}</p>
+    <p class="lesson">Solve a position first try on two different days and it is finished. ${S.deck.filter(c => c.wins > 1).length} finished so far.</p>
+    <button class="btn go" data-act="home">Play a game</button>${left ? `<button class="btn plain" data-act="drill">${Math.min(SET, left)} more</button>` : ''}`;
+}
+const drillButton = (cls = 'btn plain') => (pending().length ? `<button class="${cls}" data-act="drill">Practice${due().length ? ` <span class="count">${due().length}</span>` : ''}</button>` : '');
 
 /* ---------- Win-chance graph ---------- */
 function graph(g, at) {
@@ -483,7 +525,7 @@ function openReview(g) {
 const freshState = s => ({ stage: s.m?.spot ? 'spot' : 'watch', misses: 0, wrong: 0, clue: 0, text: '', side: 'best' });
 function toStep(i) {
   if (i >= R.steps.length) return endReview();
-  R.i = i; R.ply = null; R.better = false; refresh();
+  R.i = i; R.ply = null; R.better = false; if (R.drill) drillGame(i); refresh();
 }
 function refresh() { renderReview(); reviewBoard(); }
 
@@ -514,6 +556,7 @@ const badLine = m => (missedIt(m) ? [m.played] : m.bad);
 function reviewBoard() {
   const { g, rv } = R, step = R.steps[R.i], st = R.state[R.i];
   reel++;
+  if (step?.kind === 'end') { const c = new Chess(); show(c, { orient: g.color }); return bars(c, null); }
   if (!step || step.kind === 'plan') { const c = replay(g.moves); show(c, { orient: g.color, lastMove: g.moves.at(-1) }); return bars(c, g); }
   const at = step.kind === 'good' ? rv.good : step.m, c = new Chess(at.fen), prev = g.moves[at.ply - 1];
   if (step.kind === 'good') return runFilm(at.fen, [at.move], 'good', prev);
@@ -550,6 +593,7 @@ async function attempt(uci) {
   refresh();
 }
 function solve(st, uci, a) {
+  scoreCard(R.steps[R.i].m.fen, !st.told && !st.misses && !st.clue);
   Object.assign(st, { stage: 'solved', side: 'best', move: uci, line: a.line?.length ? a.line : [uci], win: a.win, mate: a.mate, points: a.points || 0 });
 }
 const pct = x => Math.round(x) + '%';
@@ -580,8 +624,8 @@ function momentBody(m, st, i, more) {
       ${filmRow(m.fen, badLine(m))}</div><div class="col"><p class="say">${tells ? 'There was a big chance here, and this move let it go.' : esc(m.why)}</p>
       <button class="btn go" data-act="fix">Find a better move</button>${skip}</div></div>`;
   }
-  if (st.stage === 'try') return `<p><span class="tag good">Your turn</span> <span class="sub">Move ${num(m.ply)} again</span></p><h1>What would you play instead?</h1>
-      <p class="say" id="say">${st.clue ? esc(m.hint) : `Make a better move than ${esc(played)} on the board.`}</p>
+  if (st.stage === 'try') return `<p><span class="tag good">${R.drill ? `Position ${i + 1} of ${R.cards.length}` : 'Your turn'}</span> <span class="sub">${R.drill ? `Your game against ${botFor(R.g.elo).name}, ${new Date(R.cards[i].date).toLocaleDateString(undefined, { month: 'short', day: 'numeric' })}` : `Move ${num(m.ply)} again`}</span></p><h1>${R.drill ? 'What would you play here?' : 'What would you play instead?'}</h1>
+      <p class="say" id="say">${st.clue ? esc(m.hint) : R.drill ? `You are ${long(R.g.color)}. This one got away last time, so find something better.` : `Make a better move than ${esc(played)} on the board.`}</p>
       <div class="row"><button class="btn plain small" data-act="clue">${['Give me a clue', 'Which piece?', 'Show me'][st.clue]}</button>${skip}</div>`;
   if (st.stage === 'missed') return `<p><span class="tag slip">Not that one</span></p><p class="say" id="say">${esc(st.text)}</p>${filmRow(m.fen, st.tried)}
       <button class="btn" data-act="fix">Try again</button><button class="btn plain small" data-act="clue">${['Give me a clue', 'Which piece?', 'Show me'][st.clue]}</button>`;
@@ -625,17 +669,18 @@ function renderReview() {
   } else if (step?.kind === 'moment') { whole = false; body = momentBody(step.m, st, i, more); }
   else if (step?.kind === 'good') {
     body = `<p><span class="tag good">Move ${num(rv.good.ply)}</span></p><h1>${esc(san(rv.good.fen, rv.good.move))} was a strong move</h1><p class="say">${esc(rv.good.text)}</p><button class="btn" data-act="goto" data-id="${i + 1}">${more ? 'Next' : 'Done'}</button>`;
+  } else if (step?.kind === 'end') { whole = false; body = drillEnd();
   } else if (step?.kind === 'plan') {
     const lines = takeaways(g, rv);
     body = `${rv.strategy ? `${/clean|phase/.test(rv.strategy.id) ? '' : '<p class="sub">Try this next game</p>'}<h1>${esc(rv.strategy.title)}</h1><p class="say">${esc(rv.strategy.text)}</p>` : `<h1>Short game</h1><p class="say">${R.steps.length > 1 ? 'That is the whole review.' : 'No big mistakes to go through.'}</p>`}
       ${lines.length ? `<ul class="facts">${lines.map(t => `<li>${esc(t)}</li>`).join('')}</ul>` : ''}
       ${R.extra.length ? `<button class="btn plain" data-act="more">Fix ${R.extra.length} more mistake${R.extra.length === 1 ? '' : 's'}</button>` : ''}
-      <div class="row"><button class="btn" data-act="quick" data-id="${nextFor(g).elo}">Play ${nextFor(g).elo} (${nextFor(g).id})</button><button class="btn plain" data-act="quick" data-id="${g.elo}">Rematch ${g.elo}</button></div>`;
+      <div class="row"><button class="btn" data-act="quick" data-id="${nextFor(g).elo}">Play ${nextFor(g).elo} (${nextFor(g).id})</button><button class="btn plain" data-act="quick" data-id="${g.elo}">Rematch ${g.elo}</button></div>${drillButton()}`;
   }
-  const names = steps.map((s, k) => (s.kind === 'moment' ? k + 1 : s.kind === 'good' ? 'Strong' : 'Tip'));
+  const names = steps.map((s, k) => (s.kind === 'moment' ? k + 1 : s.kind === 'good' ? 'Strong' : s.kind === 'end' ? 'Done' : 'Tip'));
   panel(`<div class="steps">${names.map((t, k) => `<button data-act="goto" data-id="${k}" ${k === i && R.ply == null ? 'aria-current="step"' : ''} class="${R.state[k].stage === 'solved' && !R.state[k].told ? 'done' : ''}">${t}</button>`).join('')}</div>
     ${body}${whole ? `<div class="field" style="margin-top:auto">${graph(g, R.ply ?? (step?.kind === 'good' ? rv.good.ply + 1 : g.moves.length))}<p class="sub" style="font-size:15px">Higher means you were winning. Tap the graph to see any move.</p></div>` : ''}
-    <div class="foot" ${whole ? 'style="margin-top:0"' : ''}>${whole ? '' : `<button class="link" data-act="whole">See the whole game</button>`}<button class="link" data-act="home">Leave review</button></div>`);
+    <div class="foot" ${whole ? 'style="margin-top:0"' : ''}>${whole ? '' : R.drill ? '' : `<button class="link" data-act="whole">See the whole game</button>`}<button class="link" data-act="home">${R.drill ? 'Stop' : 'Leave review'}</button></div>`);
   if (whole) bindGraph(g);
   if ($('swing')) setTimeout(() => { const b = $('swing'); if (b) b.style.width = Math.max(1, step.m.win.played) + '%'; }, 1500);
 }
@@ -724,7 +769,7 @@ function renderProgress() {
     <div class="body"><div class="wrap">
     ${S.games.length ? `<div class="stats"><div><b>${S.peak || '–'}</b><span>best since placement</span></div><div><b>${wins.length ? Math.max(...wins.map(g => g.elo)) : '–'}</b><span>strongest bot beaten</span></div><div><b>${wins.length}–${G.filter(g => g.score === 0).length}–${G.filter(g => g.score === .5).length}</b><span>won, lost, drawn</span></div><div><b>${avg(errs.slice(-5))}</b><span>mistakes a game, last 5</span></div></div>
       <div class="cols"><div><h2>Mistakes per game</h2>${errs.length ? `<div class="cells" role="img" aria-label="Mistakes in each of the last ${errs.length} games">${errs.map(e => `<i style="height:${e / top * 100}%"></i>`).join('')}</div><p style="color:var(--soft);margin-top:8px">Most recent on the right. Tallest bar is ${top}.</p>` : '<p>Shows up after your first review.</p>'}</div>
-      <div><h2>Your most common mistakes</h2>${list.length ? list.map(([t, n]) => `<div class="barrow"><span>${esc(THEMES[t]?.name || t)}</span><i style="width:${n / list[0][1] * 100}%"></i><span>${n}</span></div>`).join('') + `<p style="margin-top:14px">${esc(THEMES[list[0][0]]?.tip || '')}</p>` : '<p>Nothing yet. Big mistakes get counted here by type.</p>'}</div></div>
+      <div><h2>Your most common mistakes</h2>${list.length ? list.map(([t, n]) => `<div class="barrow"><span>${esc(THEMES[t]?.name || t)}</span><i style="width:${n / list[0][1] * 100}%"></i><span>${n}</span></div>`).join('') + `<p style="margin-top:14px">${esc(THEMES[list[0][0]]?.tip || '')}</p>` : '<p>Nothing yet. Big mistakes get counted here by type.</p>'}${S.deck.length ? `<p style="margin:14px 0 10px">Practice: ${pending().length} to work on, ${S.deck.length - pending().length} finished.</p>${drillButton('btn plain small')}` : ''}</div></div>
       <div class="games"><h2>Past games</h2>${S.games.slice(-40).reverse().map(g => `<div class="game"><b>${g.score === 1 ? 'Won' : g.score ? 'Draw' : 'Lost'}</b><span>${g.coach ? 'coach game, ' : ''}against ${g.elo}, as ${long(g.color)}<br><span style="color:var(--soft)">${new Date(g.date).toLocaleDateString(undefined, { month: 'short', day: 'numeric' })}, ${Math.ceil(g.moves.length / 2)} moves</span></span><b class="${g.delta < 0 ? 'dn' : 'up'}">${g.coach ? '' : signed(g.delta)}</b><button class="btn plain small" data-act="old" data-id="${g.id}">Review</button></div>`).join('')}</div>` : ''}
     <div class="backup"><h2 style="margin:0">Backup code</h2><p>Your games are saved only on this device. Copy this code somewhere safe, or paste one here to bring your games back.</p>
       <textarea id="code" aria-label="Backup code" autocapitalize="off" autocorrect="off" spellcheck="false" placeholder="Paste a backup code">${S.player ? store.toCode(S) : ''}</textarea>
@@ -800,7 +845,7 @@ const acts = {
     } catch { wantFull = false; b.textContent = 'Full screen is not available here'; }
   },
   progress: renderProgress, close() { $('progress').hidden = true; cg.redrawAll(); },
-  look: renderLook,
+  drill: startDrill, look: renderLook,
   style(id) { const [k, v] = id.split(':'); S.look = { ...S.look, [k]: k === 'fx' ? !!v : v }; store.save(S); renderLook(); if (k === 'fx' && v) fx.burst('e5', true, 'b', 5); },
   poke() {
     if (view !== 'game' || !S.current) return;
@@ -845,6 +890,7 @@ function boot(kept) {
   getEngine().catch(() => { if (view === 'home') renderHome(); });
   if (!S.player) { view = 'setup'; renderSetup(); show(new Chess()); bars(new Chess(), null); return; }
   goHome();
+  if (!S.deck.length) { S.games.forEach(addCards); if (S.deck.length) { store.save(S); if (view === 'home') renderHome(); } }   // games reviewed before practice existed
   const g = S.games.at(-1);
   if (g && !g.review && !S.current) {                // closed before the review was ready: show it now
     if (Date.now() - g.date < 6e5) { last = { game: g, from: g.before }; view = 'result'; const c = replay(g.moves); show(c, { orient: g.color, lastMove: g.moves.at(-1) }); bars(c, g); renderResult(false); }

@@ -12,6 +12,11 @@ export class Engine {
     this.send = send; this.close = close;
     this.tail = Promise.resolve(); this.job = null; this.opts = {};
   }
+  // The worker crashed or stopped answering: fail whatever is waiting, so nobody waits for ever.
+  fail(why) {
+    if (this.dead) return; this.dead = true; clearTimeout(this.timer);
+    const j = this.job; this.job = null; j?.fail(new Error(why)); try { this.close(); } catch {} this.onDead?.();
+  }
   receive(line) {
     if (this.waitFor && line.startsWith(this.waitFor.token)) { const w = this.waitFor; this.waitFor = null; w.done(); return; }
     const j = this.job; if (!j) return;
@@ -20,7 +25,7 @@ export class Engine {
       const pv = line.slice(line.indexOf(' pv ') + 4).trim().split(' ');
       j.lines[(num('multipv') || 1) - 1] = { move: pv[0], cp: num('cp'), mate: num('mate'), depth: num('depth'), pv };
     } else if (line.startsWith('bestmove')) {
-      this.job = null;
+      this.job = null; clearTimeout(this.timer);
       const best = line.split(' ')[1];
       j.done({ best: best === '(none)' ? null : best, lines: j.lines.filter(Boolean), stopped: j.stopped });
     }
@@ -30,10 +35,12 @@ export class Engine {
   set(name, value) { if (this.opts[name] !== value) { this.opts[name] = value; this.send(`setoption name ${name} value ${value}`); } }
   // options: extra UCI options for this search, e.g. {UCI_LimitStrength:true, UCI_Elo:1320}
   search({ fen, moves, nodes, depth, movetime, multipv = 1, searchmoves, options = {} }) {
-    const run = () => new Promise(done => {
+    const run = () => new Promise((done, fail) => {
+      if (this.dead) return fail(new Error('The chess engine stopped'));
       this.set('MultiPV', multipv);
       for (const [k, v] of Object.entries({ UCI_LimitStrength: false, ...options })) this.set(k, v);
-      this.job = { lines: [], done, stopped: false };
+      this.job = { lines: [], done, fail, stopped: false };
+      this.timer = setTimeout(() => this.fail('The chess engine stopped answering'), 25000);
       this.send(`position fen ${fen}${moves?.length ? ' moves ' + moves.join(' ') : ''}`);
       this.send('go' + (nodes ? ` nodes ${nodes}` : '') + (depth ? ` depth ${depth}` : '') + (movetime ? ` movetime ${movetime}` : '')
         + (searchmoves?.length ? ` searchmoves ${searchmoves.join(' ')}` : ''));
@@ -49,7 +56,7 @@ export function browserEngine({ timeout = 30000 } = {}) {
     const e = new Engine(l => w.postMessage(l), () => w.terminate());
     const t = setTimeout(() => { w.terminate(); fail(new Error('The chess engine took too long to start')); }, timeout);
     w.onmessage = m => { if (typeof m.data === 'string') m.data.split('\n').forEach(l => e.receive(l)); };
-    w.onerror = x => { clearTimeout(t); fail(new Error('The chess engine could not start: ' + (x.message || 'worker error'))); };
+    w.onerror = x => { clearTimeout(t); e.fail('The chess engine stopped'); fail(new Error('The chess engine could not start: ' + (x.message || 'worker error'))); };
     e.init().then(() => { clearTimeout(t); ok(e); });
   });
 }

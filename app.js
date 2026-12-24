@@ -51,7 +51,7 @@ function show(c, { orient = 'w', mover = null, lastMove, onMove, shapes = [] } =
   $('promo').hidden = true; fx.stand();
   if (!live) { cg.cancelPremove(); cg.selectSquare(null); }   // nothing carries over between screens or games
   cg.set({
-    fen: c.fen(), orientation: long(orient), turnColor: long(turn), check: c.inCheck() ? long(turn) : false,
+    fen: c.fen(), orientation: long(orient), turnColor: long(turn), check: c.inCheck() ? long(turn) : false, premovable: { enabled: !(view === 'game' && S.current?.coach) },
     lastMove: lastMove ? [lastMove.slice(0, 2), lastMove.slice(2, 4)] : undefined,
     movable: { color: mover ? long(mover) : undefined, dests: mover === turn ? dests(c) : new Map(),
       events: { after: (a, b) => askPromotion(c, a, b, onMove) } },
@@ -146,6 +146,7 @@ const CLOCKS = [0, 1, 3, 5, 10, 15];   // minutes each for the whole game, 0 = n
 const nextColor = () => (S.pick.color === 'auto' ? other(S.lastColor) : S.pick.color);
 
 const rated = () => S.games.filter(g => !g.coach);         // coach games never count towards the rating or records
+const gameBefore = g => S.games.slice(0, S.games.indexOf(g)).filter(x => !x.coach).at(-1);
 const beaten = games => games.filter(g => g.score === 1 && !g.coach).reduce((m, g) => Math.max(m, g.elo), 0);
 
 const COACH_NOTE = '<p class="sub note">A comment on every move, and you can take moves back. No clock, no rating change.</p>';
@@ -208,7 +209,7 @@ for (const ev of ['fullscreenchange', 'webkitfullscreenchange']) document.addEve
 document.addEventListener('touchend', async () => { if (slipped && !isFull()) { slipped = false; try { await enterFull(); } catch { wantFull = false; } } }, true);
 const footer = () => `<div class="foot">${view === 'game' ? '' : '<button class="link" data-act="progress">Progress</button>'}${fullLink()}${view === 'home' ? '<button class="link" data-act="look">Style</button>' : ''}<button class="link" data-act="sound">Sound ${S.sound ? 'on' : 'off'}</button></div>${warnings()}`;
 const askInstall = self === top && !installed && /iPad|iPhone|Macintosh/.test(navigator.userAgent) && navigator.maxTouchPoints > 1;
-const warnings = () => `${askInstall && view === 'home' ? '<p class="warn">For a bigger board with no Safari bars: tap Share in Safari, then Add to Home Screen, and play from that icon.</p>' : ''}${store.saving ? '' : '<p class="warn">This browser is not saving your games. Copy your backup code from Your progress before you close this page.</p>'}
+const warnings = () => `${askInstall && view === 'home' ? '<p class="warn">For a bigger board with no Safari bars: tap Share in Safari, then Add to Home Screen, and play from that icon.' + (S.games.length ? ' It starts empty, so copy your backup code from Progress first.' : '') + '</p>' : ''}${store.saving ? '' : '<p class="warn">This browser is not saving your games. Copy your backup code from Your progress before you close this page.</p>'}
   ${engineError ? `<p class="warn">${esc(engineError)} Reload the page to try again.</p>` : ''}`;
 
 function panel(html) { $('app').dataset.view = view; $('app').dataset.coach = view === 'game' && S.current?.coach ? 1 : ''; $('panel').innerHTML = html; $('panel').scrollTop = 0; }
@@ -228,7 +229,7 @@ function renderLook() {
     <div class="field"><h3>Board</h3><div class="swatches">${Object.entries(BOARDS).map(([id, [n, a, b]]) => `<button data-act="style" data-id="board:${id}" aria-pressed="${k.board === id}"><i style="background:repeating-conic-gradient(${b} 0 25%,${a} 0 50%) 0 0/50% 50%"></i>${n}</button>`).join('')}</div></div>
     <div class="field"><h3>Pieces</h3><div class="seg">${[['classic', 'Classic'], ['modern', 'Modern']].map(([id, n]) => `<button data-act="style" data-id="pieces:${id}" aria-pressed="${k.pieces === id}">${n}</button>`).join('')}</div></div>
     <div class="field"><h3>Board effects</h3><div class="seg">${[['1', 'On'], ['', 'Off']].map(([v, n]) => `<button data-act="style" data-id="fx:${v}" aria-pressed="${!!v === k.fx}">${n}</button>`).join('')}</div></div>
-    <button class="btn" data-act="home">Done</button>`);
+    <button class="btn go" data-act="home">Done</button>`);
 }
 
 /* ---------- Playing ---------- */
@@ -236,7 +237,7 @@ function startGame() {
   const color = nextColor();
   S.lastColor = color; getCoach().then(c => c.forget(), () => {});
   S.current = { id: Date.now(), color, elo: currentPick(), moves: [], before: Math.round(S.player.r), times: [] };
-  tips = { ply: -1 };
+  tips = { ply: -1 }; told = new Map(); retry = null; coachRun++;
   if (S.pick.coach) S.current.coach = true; else if (S.pick.clock) S.current.time = { w: S.pick.clock * 6e4, b: S.pick.clock * 6e4 };
   store.save(S); say('hi', 'happy'); chess = new Chess(); cg.cancelPremove(); cg.selectSquare(null); view = 'game'; armed = 0; startedAt = Date.now();
   renderGame(); boardForGame(); if (chess.turn() !== color) botTurn();
@@ -253,9 +254,9 @@ function renderGame() {
   const g = S.current, h = chess.history();
   const rows = []; for (let i = 0; i < h.length; i += 2) rows.push(`<span>${i / 2 + 1}</span><b class="${i === h.length - 1 ? 'on' : ''}">${h[i]}</b><b class="${i + 1 === h.length - 1 ? 'on' : ''}">${h[i + 1] ?? ''}</b>`);
   const early = g.moves.length < 4;
-  panel(`<div class="status"><h1>${chess.turn() === g.color ? 'Your move' : 'Bot is thinking'}</h1></div>${g.coach ? coachCards(g) : `<p class="chat" id="chat">${esc(chat.text)}</p>`}
+  panel(`<div class="status"><h1>${chess.turn() === g.color ? 'Your move' : 'Bot is thinking'}</h1></div>${g.coach ? coachCards(g) : `<p class="chat" id="chat"><b>${botFor(g.elo).name}:</b> ${esc(chat.text)}</p>`}
     <div class="moves" id="moves">${rows.join('') || '<span style="grid-column:1/-1">Moves show up here</span>'}</div>
-    <div class="gamefoot"><button class="btn plain small" data-act="${early ? 'cancel' : 'resign'}">${early ? 'Cancel game' : 'Resign'}</button>${footer()}</div>`);
+    <div class="gamefoot"><button class="btn plain small" data-act="${early ? 'cancel' : 'resign'}">${early ? 'Cancel game' : 'Resign'}</button>${g.coach && !demo && chess.turn() === g.color && g.moves.length > (g.color === 'w' ? 1 : 2) ? '<button class="btn plain small" data-act="undomove">Take back</button>' : ''}${footer()}</div>`);
   requestAnimationFrame(() => { const m = $('moves'); if (m) { m.scrollTop = 1e6; m.scrollLeft = 1e6; } });
 }
 // Chess clock: g.time holds the milliseconds each side has left for the whole game. It starts once
@@ -288,10 +289,14 @@ function outOfTime(c) {
   finish(c === S.current.color ? 0 : 1, c === S.current.color ? 'Out of time' : 'The bot ran out of time');
 }
 addEventListener('pagehide', () => { if (S.current?.time) store.save(S); });
-document.addEventListener('visibilitychange', () => { if (document.hidden && S.current?.time) store.save(S); });
+let hiddenAt = 0;
+document.addEventListener('visibilitychange', () => {
+  if (document.hidden) { hiddenAt = Date.now(); if (S.current?.time) store.save(S); }
+  else if (hiddenAt) turn.away = (turn.away || 0) + Date.now() - hiddenAt;      // time away is not thinking time
+});
 function playerMove(uci) {
   const g = S.current; if (!g || chess.turn() !== g.color) return;
-  (g.times ??= [])[g.moves.length] = turn.ply === g.moves.length ? Math.round((Date.now() - turn.at) / 1000) : 0;
+  (g.times ??= [])[g.moves.length] = turn.ply === g.moves.length ? Math.round((Date.now() - turn.at - (turn.away || 0)) / 1000) : 0;
   const fen = chess.fen(), ply = g.moves.length;
   commit(uci); if (S.current) (g.coach ? coachMine(g, fen, ply) : botTurn());
 }
@@ -307,7 +312,7 @@ function outcome() {
   if (chess.isCheckmate()) return chess.turn() === S.current.color ? [0, 'Checkmate'] : [1, 'Checkmate'];
   return [.5, chess.isStalemate() ? 'Stalemate' : chess.isInsufficientMaterial() ? 'Not enough pieces left to win' : chess.isThreefoldRepetition() ? 'Same position three times' : 'Fifty moves with no capture or pawn move'];
 }
-async function botTurn() {
+async function botTurn(again = false) {
   const g = S.current, t0 = performance.now(), ply = g.moves.length;
   try {
     const eng = await getEngine();
@@ -321,7 +326,11 @@ async function botTurn() {
     const fen = chess.fen();
     commit(uci);
     if (S.current) { headStart(g); if (g.coach) coachTheirs(g, fen, ply); else cg.playPremove(); }
-  } catch (e) { console.error(e); engineError = 'The chess engine stopped.'; if (view === 'game') renderGame(); }
+  } catch (e) {
+    console.error(e); if (S.current !== g || g.moves.length !== ply) return;
+    if (!again) return botTurn(true);                              // a fresh engine usually fixes it
+    engineError = 'The chess engine stopped.'; if (view === 'game') renderGame();
+  }
 }
 function finish(score, reason) {
   demo = null; reel++;
@@ -342,27 +351,31 @@ function finish(score, reason) {
 /* ---------- Coach mode ---------- */
 // Every move, his and the bot's, gets a rating, a reason and an arrow. After a bad move the bot waits
 // while he decides whether to take it back. `tips` holds what is on screen now; nothing here is saved.
+let coachRun = 0, retry = null;      // coachRun: comments still being worked out are dropped after a take back. retry: the move he took back
+let told = new Map();      // general explanations already given this game
 let tips = { ply: -1 }, demo = null;     // demo: 'mine' or 'theirs' while a better line is shown on the board
 const GLYPH = { best: '★', good: '✓', ok: '✓', slip: '?!', mistake: '?', blunder: '??' };
 const TINT = { best: '#0d9f78', good: '#0d9f78', ok: '#0d9f78', slip: '#d9a400', mistake: '#ff7a3d', blunder: '#e23b30' };
 const judgeAt = async (g, fen, ply, mine) => {
   const before = ply ? replay(g.moves, ply).history({ verbose: true }).at(-1) : null;
-  return judge({ fen, uci: g.moves[ply], prevTo: before?.captured ? before.to : null, mine, name: botFor(g.elo).name }, await getCoach());
+  return judge({ fen, uci: g.moves[ply], prev: before?.captured ? { to: before.to, type: before.captured } : null, seen: told, mine, name: botFor(g.elo).name }, await getCoach());
 };
 async function coachMine(g, fen, ply) {
-  tips = { ply, mine: { wait: true } }; renderGame();
+  const run = ++coachRun; tips = { ply, mine: { wait: true } }; renderGame();
   let v = null; try { v = await judgeAt(g, fen, ply, true); } catch (e) { console.error(e); }
-  if (S.current !== g || g.moves.length !== ply + 1) return;
+  if (S.current !== g || g.moves.length !== ply + 1 || run !== coachRun) return;
+  if (v && retry?.ply === ply && v.win - retry.win >= 10) v.text = `You found it: ${retry.win}% is now ${v.win}%. ${v.text}`;
+  if (retry?.ply !== ply || v?.win > retry.win) retry = null;
   tips = { ply, mine: v, fen, ask: !!v && /mistake|blunder/.test(v.label) };
   if (S.sound && v) sound.play(tips.ask ? 'wrong' : v.label === 'best' ? 'right' : '');
   renderGame(); boardForGame();
   if (tips.ask) return;                                            // his choice first
-  await sleep(1100); if (S.current === g && g.moves.length === ply + 1) botTurn();
+  await sleep(1100); if (S.current === g && g.moves.length === ply + 1 && run === coachRun) botTurn();
 }
 async function coachTheirs(g, fen, ply) {
-  const keep = tips.mine; let v = null;
+  const keep = tips.mine?.label ? tips.mine : null, run = coachRun; let v = null;
   try { v = await judgeAt(g, fen, ply, false); } catch (e) { console.error(e); }
-  if (S.current !== g || g.moves.length !== ply + 1) return;
+  if (S.current !== g || g.moves.length !== ply + 1 || run !== coachRun) return;
   tips = { ply, mine: keep, theirs: v }; renderGame(); boardForGame();
 }
 function coachShapes(g) {
@@ -374,11 +387,11 @@ function coachCards(g) {
   if (demo) return `<div class="tip"><p><b>${demo === 'mine' ? `Your better move: ${esc(tips.mine.better.san)}` : `Better for ${bot.name}: ${esc(tips.theirs.better.san)}`}</b></p><p>${esc(tips[demo].better.text)}</p><div class="row"><button class="btn small" data-act="enddemo">Back to the game</button><button class="btn plain small" data-act="replay">Play it again</button></div></div>`;
   if (!tips.mine && !tips.theirs) return `<div class="tip"><p><b>Coach</b></p><p>Play a move. I will tell you if it was good, why, and what was better. I will explain what ${bot.name} is up to as well.</p></div>`;
   const head = (who, v) => `<p class="hd"><b>${who}: ${esc(v.san)}</b> <span class="tag ${v.label}">${LABEL[v.label]}</span></p>`;
-  const m = tips.mine, t = tips.theirs, again = side => `<button class="link" data-act="demo" data-id="${side}">Show me</button>`;
-  const mine = !m ? '' : m.wait ? '<div class="tip"><p><b>You</b></p><p>Looking at your move</p></div>' : `<div class="tip mine">${head('You', m)}<p>${esc(m.text)}</p>
-    ${m.better ? `<div class="alt"><p><b>Better: ${esc(m.better.san)}</b> <span>${m.better.win}% to win</span> ${again('mine')}</p><p>${esc(m.better.text)}</p></div>` : ''}
-    ${tips.ask ? '<div class="row"><button class="btn small" data-act="takeback">Take it back</button><button class="btn plain small" data-act="keep">Keep it</button></div>' : ''}</div>`;
-  const theirs = !t ? '' : `<div class="tip theirs">${head(bot.name, t)}<p>${esc(t.text)}</p>${t.better && /slip|mistake|blunder/.test(t.label) ? `<div class="alt"><p><b>Better for ${bot.name}: ${esc(t.better.san)}</b>${esc(t.better.short)}. ${again('theirs')}</p></div>` : ''}</div>`;
+  const m = tips.mine, t = tips.theirs, again = (side, v) => `<button class="btn plain small show" data-act="demo" data-id="${side}">Show me ${esc(v.better.san)}</button>`;
+  const mine = !m ? '' : m.wait ? '<div class="tip"><p><b>You</b></p><p>Looking at your move</p></div>' : `<div class="tip mine ${t && !tips.open ? 'folded' : ''}">${head('You', m)}<button class="link why" data-act="why">Why?</button><p>${esc(m.text)}</p>
+    ${m.better ? `<div class="alt"><p><b>Better: ${esc(m.better.san)}</b> <span>${m.better.win}% to win</span></p><p>${esc(m.better.text)}</p>${tips.ask ? '' : again('mine', m)}</div>` : ''}
+    ${tips.ask ? '<div class="row"><button class="btn small" data-act="takeback">Take it back</button><button class="btn plain small" data-act="keep">Keep it</button>' + (m.better ? '<button class="btn plain small" data-act="demo" data-id="mine">Show me</button>' : '') + '</div>' : ''}</div>`;
+  const theirs = !t ? '' : `<div class="tip theirs">${head(bot.name, t)}<p>${esc(t.text)}</p>${t.better && /mistake|blunder/.test(t.label) ? `<div class="alt"><p><b>Better for ${bot.name}: ${esc(t.better.san)}</b>${esc(t.better.short)}.</p>${again('theirs', t)}</div>` : ''}</div>`;
   return `<div class="tips">${mine}${theirs}</div>`;
 }
 // Plays the better line on the board and stays there until he taps Back to the game. The bot waits.
@@ -393,19 +406,19 @@ function endDemo() { demo = null; reel++; if (S.current) { renderGame(); boardFo
 // The one-tap next opponent: an even one, or a step up after a win and a step down after a loss.
 function nextFor(g) { const near = suggestOpponents(S.player); return near[1].elo !== g.elo ? near[1] : near[g.score === 1 ? 2 : 0]; }
 function renderResult(animate) {
-  const { game: g, from } = last, rv = g.review, k = S.games.indexOf(g), prev = S.games.slice(0, k).findLast(x => !x.coach);
+  const { game: g, from } = last, rv = g.review, k = S.games.indexOf(g), prev = gameBefore(g);
   const title = g.score === 1 ? 'You won' : g.score ? 'Draw' : g.reason === 'Resigned' ? 'You resigned' : 'You lost';
   const n = Math.min(3, rv?.moments.length), record = !g.coach && g.score === 1 && beaten(S.games.slice(0, k)) && g.elo > beaten(S.games.slice(0, k));
   const place = !g.coach && k === S.games.length - 1 ? S.player.games : 9;      // how far through the five placement games
   const next = nextFor(g);
   const count = (v, label, sub = '') => `<div><b>${v}</b>${label}${sub}</div>`;
-  panel(`<div class="two"><div class="col"><div><h1>${title}</h1><p class="sub">${record ? `Strongest bot you have beaten: ${g.elo}` : `${g.reason === 'Resigned' ? `Rated game against ${g.elo}` : /^(Out|The bot)/.test(g.reason) ? esc(g.reason) + '.' : `${esc(g.reason)} against ${botFor(g.elo).name} ${g.elo}`}`}</p></div>
+  panel(`<div class="two"><div class="col"><div><h1>${title}</h1><p class="sub">${record ? `Strongest bot you have beaten: ${g.elo}` : `${g.reason === 'Resigned' ? `${g.coach ? 'Coach' : 'Rated'} game against ${botFor(g.elo).name} ${g.elo}` : /^(Out|The bot)/.test(g.reason) ? esc(g.reason) + '.' : `${esc(g.reason)} against ${botFor(g.elo).name} ${g.elo}`}`}</p></div>
     ${last.chat ? `<div class="says">${face(botFor(g.elo), last.chat.mood)}<p>${esc(last.chat.text)}</p></div>` : ''}
-    <div class="top"><div class="rating"><small>Your rating</small><span id="num">${animate ? from : g.rating}</span></div>${g.coach ? '' : `<span class="delta ${g.delta > 0 ? 'up' : ''}">${signed(g.delta)}</span>`}</div>
-    ${g.coach ? '<p class="sub">Coach game, so your rating stays the same.</p>' : ''}
+    <div class="top"><div class="rating ${g.coach ? 'same' : ''}"><small>Your rating</small><span id="num">${animate ? from : g.rating}</span></div>${g.coach ? '' : `<span class="delta ${g.delta > 0 ? 'up' : ''}">${signed(g.delta)}</span>`}</div>
+    ${g.coach ? '<p class="sub">Coach games do not change it.</p>' : ''}
     ${place < 5 ? `<p class="sub">Placement game ${place} of 5. Changes are big at first, then get smaller.</p>` : place === 5 ? '<p class="sub">Placement done. Changes get smaller from here.</p>' : ''}</div>
     <div class="col">${rv ? `${graph(g)}<div class="counts">${count(rv.counts.blunder, 'blunder' + (rv.counts.blunder === 1 ? '' : 's'))}${count(rv.counts.mistake, 'mistake' + (rv.counts.mistake === 1 ? '' : 's'))}${count(rv.hung, `piece${rv.hung === 1 ? '' : 's'} hung`, prev?.hung != null ? `, last game ${prev.hung}` : '')}</div>
-      <button class="btn" data-act="review">${g.score === 1 ? 'Review your win' : n ? `Fix ${n === 1 ? 'your biggest mistake' : `${n} mistakes`}` : 'See the game review'}</button>`
+      <button class="btn go" data-act="review">${g.score === 1 ? 'Review your win' : n ? `Fix ${n === 1 ? 'your biggest mistake' : `${n} mistakes`}` : 'See the game review'}</button>`
     : analysing?.failed ? '<p>The review could not run for this game.</p><button class="btn" data-act="recheck">Try the review again</button>'
       : `<div class="field"><p id="chk">Checking every move</p><div class="meter"><i id="meter" style="width:${(analysing?.done || 0) * 100}%"></i></div></div>`}
     <div class="row"><button class="btn plain small" data-act="quick" data-id="${g.elo}">Rematch ${g.elo}</button><button class="btn plain small" data-act="quick" data-id="${next.elo}">Play ${next.elo} (${next.id})</button></div></div></div>
@@ -430,7 +443,7 @@ async function analyse(g) {
   const job = analysing = { id: g.id, done: 0 };
   job.promise = (async () => {
     try {
-      const rv = await analyseGame({ moves: g.moves, playerColor: g.color, result: g.score, elo: g.before, lastTip: S.games[S.games.indexOf(g) - 1]?.tip }, await getCoach(), p => {
+      const rv = await analyseGame({ moves: g.moves, playerColor: g.color, result: g.score, elo: g.before, lastTip: gameBefore(g)?.tip }, await getCoach(), p => {
         job.done = p; const m = $('meter'); if (m) m.style.width = p * 100 + '%';
       });
       g.review = rv; g.counts = rv.counts; g.themes = rv.moments.map(m => m.theme); g.hung = rv.hung; g.tip = rv.strategy?.id; store.save(S);
@@ -562,7 +575,7 @@ function momentBody(m, st, i, more) {
   if (st.stage === 'watch') {
     // Say what went wrong, but never name the better move yet.
     const tells = missedIt(m) || m.theme === 'promotion' || m.why.includes(san(m.fen, m.best).replace(/[+#]/g, ''));
-    return `<div class="two half"><div class="col"><p><span class="tag ${lab}">${LABEL[lab]}</span> <span class="sub">Move ${num(m.ply)}${took == null ? '' : `, played in ${took < 1 ? 'under a second' : took + 's'}`}</span>${st.spotted ? ' <span class="tag good">Spotted</span>' : ''}</p><h1>You played ${esc(played)}</h1>
+    return `<div class="two half watching"><div class="col"><p><span class="tag ${lab}">${LABEL[lab]}</span> <span class="sub">Move ${num(m.ply)}${took == null ? '' : `, played in ${took < 1 ? 'under a second' : took + 's'}`}</span>${st.spotted ? ' <span class="tag good">Spotted</span>' : ''}</p><h1>You played ${esc(played)}</h1>
       <div class="swing"><div><span>Your chance to win</span><b><s>${pct(m.win.best)}</s> ${pct(m.win.played)}</b></div><div class="meter"><i id="swing" style="width:${m.win.best}%"></i></div></div>
       ${filmRow(m.fen, badLine(m))}</div><div class="col"><p class="say">${tells ? 'There was a big chance here, and this move let it go.' : esc(m.why)}</p>
       <button class="btn go" data-act="fix">Find a better move</button>${skip}</div></div>`;
@@ -588,7 +601,7 @@ function takeaways(g, rv) {
   else if (asked) out.push(`You spotted the piece in danger ${done.filter(s => s.spotted).length} of ${asked} times.`);
   const big = rv.labels.filter(l => /mistake|blunder/.test(l.label) && g.times?.[l.ply] != null), fast = big.filter(l => g.times[l.ply] < 4).length;
   if (fast > 1) out.push(`${fast === big.length ? (fast === 2 ? 'Both' : `All ${fast}`) + ' of your' : `${fast} of your ${big.length}`} big mistakes were played in under 4 seconds.`);
-  const prev = S.games[S.games.indexOf(g) - 1], h = rv.habits;
+  const prev = gameBefore(g), h = rv.habits;
   const said = h.moves >= 10 && prev && {
     castle: ['castle earlier', h.castled ? `you castled on move ${h.castled}` : 'you did not castle'],
     develop: ['bring pieces out sooner', `${h.out} of your 4 knights and bishops were out by move 10`],
@@ -679,12 +692,15 @@ function endReview() { R = null; goHome(); }
 function goHome() {
   reel++; demo = null; R = P = null;
   if (S.current) return resume();
+  if (updated) return location.reload();
   view = 'home'; chess = new Chess(); renderHome();
 }
 function resume() {                                // pick up an unfinished game
   chess = replay(S.current.moves); view = 'game'; armed = 0; if (!chat.text) say('hi', 'calm');
   if (chess.isGameOver()) return finish(...outcome()); renderGame(); boardForGame();
-  if (chess.turn() !== S.current.color) botTurn();
+  const g = S.current, n = g.moves.length - 1;
+  if (chess.turn() === g.color) return;
+  if (g.coach && n >= 0) coachMine(g, replay(g.moves, n).fen(), n); else botTurn();     // the coach looks at his last move again, so the choice is not lost
 }
 
 /* ---------- Progress ---------- */
@@ -718,7 +734,7 @@ function renderProgress() {
 }
 
 /* ---------- Buttons ---------- */
-let armed = 0, startedAt = 0;
+let updated = false, armed = 0, startedAt = 0;
 const acts = {
   start() { S.player = newPlayer(+$('startElo').value); S.peak = 0; store.save(S); goHome(); },
   pick(id) { S.pick = { ...S.pick, mode: id }; store.save(S); renderHome(); },
@@ -727,11 +743,15 @@ const acts = {
   play: startGame,
   quick(e) { reel++; R = P = null; const keep = S.pick; S.pick = { ...keep, mode: 'exact', elo: +e }; startGame(); S.pick = keep; store.save(S); },
   coach(v) { S.pick = { ...S.pick, coach: !!v }; store.save(S); renderHome(); },
+  undomove() { const g = S.current; if (!g?.coach || chess.turn() !== g.color) return; tips = { ...tips, ply: g.moves.length - 2 }; acts.takeback(); },
   takeback() {
-    demo = null; reel++; const g = S.current; g.moves.length = tips.ply; (g.times ??= []).length = Math.min(g.times.length, tips.ply);
+    demo = null; reel++; coachRun++; const g = S.current; dropPremove();
+    if (tips.mine?.label) retry = { ply: tips.ply, win: tips.mine.win };
+    g.moves.length = tips.ply; (g.times ??= []).length = Math.min(g.times.length, tips.ply);
     chess = replay(g.moves); tips = { ply: -1 }; store.save(S); renderGame(); boardForGame();
   },
   keep() { demo = null; reel++; tips.ask = false; renderGame(); boardForGame(); botTurn(); },
+  why() { tips.open = true; renderGame(); },
   demo: showDemo, enddemo: endDemo,
   cancel() { if (Date.now() - startedAt < 700) return; S.current = null; store.save(S); goHome(); },
   resign(_, b) {
@@ -785,7 +805,7 @@ const acts = {
   poke() {
     if (view !== 'game' || !S.current) return;
     say('poke', 'happy'); if (S.sound) sound.play('pop');
-    $('chat').textContent = chat.text; bars(chess, S.current, chess.turn() !== S.current.color); drawClocks();
+    if ($('chat')) renderGame(); bars(chess, S.current, chess.turn() !== S.current.color); drawClocks();
   },
   sound(_, b) { S.sound = !S.sound; store.save(S); b.textContent = `Sound ${S.sound ? 'on' : 'off'}`; },
   async copy() { const t = $('code'); try { await navigator.clipboard.writeText(t.value); $('codeMsg').textContent = 'Copied.'; } catch { t.focus(); t.select(); $('codeMsg').textContent = 'Selected. Tap Copy in the menu.'; } },
@@ -804,14 +824,14 @@ document.addEventListener('pointerdown', () => S.sound && sound.unlock(), true);
 /* ---------- Start up ---------- */
 let enginePromise;
 function getEngine() {
-  return enginePromise ??= browserEngine().then(e => { engine = e; engineError = ''; return e; }, e => { engineError = e.message + '.'; enginePromise = null; throw e; });
+  return enginePromise ??= browserEngine().then(e => { engine = e; engineError = ''; e.onDead = () => { enginePromise = null; }; return e; }, e => { engineError = e.message + '.'; enginePromise = null; throw e; });
 }
 // The review has an engine of its own. The bot's must never see its deeper searches,
 // or the bot would play better than its rating. It also gets a head start:
 // each position is checked while the player is thinking about the next move.
 let coachPromise;
 function getCoach() {
-  return coachPromise ??= browserEngine().then(remembering, e => { coachPromise = null; throw e; });
+  return coachPromise ??= browserEngine().then(e => { e.onDead = () => { coachPromise = null; }; return remembering(e); }, e => { coachPromise = null; throw e; });
 }
 function headStart(g) {
   getCoach().then(c => {
@@ -833,7 +853,12 @@ function boot(kept) {
 }
 // On its own site the app is stored on the device, so it opens offline and asks the browser to keep its data.
 if (self === top && location.protocol === 'https:' && 'serviceWorker' in navigator) {
-  navigator.serviceWorker.register('sw.js').catch(() => {});
+  const had = !!navigator.serviceWorker.controller;
+  navigator.serviceWorker.register('sw.js').then(reg => {
+    document.addEventListener('visibilitychange', () => { if (!document.hidden) reg.update().catch(() => {}); });
+  }).catch(() => {});
+  // A new version is ready: switch to it right away on the start screen, otherwise next time he gets there.
+  navigator.serviceWorker.addEventListener('controllerchange', () => { if (had) { updated = true; if (view === 'home') location.reload(); } });
   navigator.storage?.persist?.().catch(() => {});
 }
 const hot = window.claude?.hot;

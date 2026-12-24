@@ -31,7 +31,7 @@ h3{font-size:17px;font-weight:700}
   #app:is([data-view=game],[data-view=practice]){--b:min(calc(100vw - 16px),calc(100dvh - 310px))}
   #app[data-view=practice]{--b:min(calc(100vw - 16px),calc(100dvh - 500px))}#app[data-view=practice] #panel{padding-block:10px;gap:10px}
   #app:is([data-view=review],[data-view=result]){--b:min(calc(100vw - 16px),calc(100dvh - 450px))}
-  #app[data-view=game] #panel{padding-block:6px;gap:8px}#app[data-coach="1"]{--b:min(calc(100vw - 16px),calc(100dvh - 500px))!important}
+  #app[data-view=game] #panel{padding-block:6px;gap:8px}#app[data-coach="1"]{--b:min(calc(100vw - 16px),calc(100dvh - 520px))!important}
   .stage{justify-content:center;padding:8px 8px 6px}
   #panel .two{display:grid;grid-template-columns:minmax(0,2fr) minmax(0,3fr);gap:32px}#panel .two .col{gap:12px}#panel .two.half{grid-template-columns:repeat(2,minmax(0,1fr))}#panel .two:not(.half)+.foot{margin-top:-64px;width:38%}.two>.opts{grid-column:1;grid-row:2;align-self:end}.opts .timer{flex-direction:column;align-items:stretch;gap:4px}.two>.opts~.go{grid-column:2;grid-row:3}.two:has(.opts){row-gap:14px!important}.two:has(.opts)>.col:nth-child(2){grid-row:1/3;grid-column:2}#panel{padding-block:16px}
 }
@@ -55,7 +55,8 @@ cg-board square.oc.move-dest{background:radial-gradient(transparent 0 78%,rgba(1
 cg-board square.check{background:radial-gradient(rgba(255,40,30,.95),rgba(255,60,40,.5) 60%,transparent 90%)}
 cg-board square.current-premove{background:rgba(23,190,150,.6)}
 cg-board square.premove-dest{background:radial-gradient(rgba(23,120,100,.6) 21%,transparent 23%)}
-.cg-wrap coords{font:600 12px Barlow,system-ui,sans-serif;opacity:1;color:#2a3873}
+.cg-wrap coords{font:700 12px Barlow,system-ui,sans-serif;opacity:1;color:#1f2b63;text-transform:none}
+.cg-wrap coords:not(.black) coord:nth-child(odd),.cg-wrap coords.black coord:nth-child(even){color:#fff;text-shadow:0 0 2px rgba(20,30,80,.75)}
 .cg-wrap coords.ranks{left:3px;top:0;text-align:left;width:auto}.cg-wrap coords.ranks coord{padding-top:2px;transform:none}
 .cg-wrap coords.files{bottom:1px;left:0;height:auto;text-align:right}.cg-wrap coords.files coord{padding-right:4px}
 #promo{position:absolute;inset:0;z-index:20;background:rgba(10,14,34,.6);display:grid;grid-auto-flow:column;place-content:center;gap:10px}
@@ -95,7 +96,7 @@ input[type=range]::-moz-range-thumb{width:28px;height:28px;border-radius:50%;bac
 /* Coach mode */
 .opts{display:grid;gap:10px}.timer.dim{opacity:.45}.note{grid-column:1/-1;font-size:16px;color:#fff}
 .tips{display:grid;gap:10px;flex:none}.tip{background:#fff;color:#12162a;border-radius:12px;padding:10px 14px;display:grid;gap:4px;line-height:1.35;font-weight:500;flex:none}
-.hd{display:flex;align-items:center;gap:8px;flex-wrap:wrap}.alt{border-top:1px solid #d9ddea;margin-top:4px;padding-top:8px;display:grid;gap:2px}.alt b{color:#0a7d5f}.alt span{color:#565d78}.tip .link{min-height:32px;color:#2145d6;padding:0 2px}#app[data-coach="1"] .moves{flex:1 1 0}.tip .row{margin-top:6px}.tip .btn.plain{color:#fff}
+.hd{display:flex;align-items:center;gap:8px;flex-wrap:wrap}.alt{border-top:1px solid #d9ddea;margin-top:4px;padding-top:8px;display:grid;gap:2px}.alt b{color:#0a7d5f}.alt span{color:#565d78}.tip .link{min-height:32px;color:#2145d6;padding:0 2px}#app[data-coach="1"] .moves{flex:1 1 0}.tip .row{margin-top:6px;flex-wrap:nowrap;gap:8px}.tip .btn.plain{color:#fff}.tip .show{justify-self:start;margin-top:4px;min-height:44px;padding-block:8px}.why{display:none}.rating.same{font-size:48px!important}.chat b{display:none}
 
 @media(min-width:601px) and (max-aspect-ratio:1/1){.tips{grid-template-columns:repeat(2,minmax(0,1fr));align-items:start}#app[data-coach="1"] .moves{display:none}#app[data-coach="1"] .gamefoot{margin-top:auto}}
 
@@ -172,7 +173,7 @@ input[type=range]::-moz-range-thumb{width:28px;height:28px;border-radius:50%;bac
 .facts{margin:0;padding:14px 0 0;list-style:none;display:grid;gap:8px;border-top:1px solid rgba(255,255,255,.3)}
 
 /* Progress page */
-#progress{position:fixed;inset:0;padding-top:var(--it);overflow-y:auto;background:var(--bg);z-index:30}
+#progress{position:fixed;inset:0;padding:var(--it) var(--ir) var(--ib) var(--il);overflow-y:auto;background:var(--bg);z-index:30}
 #progress>header{background:var(--panel);color:var(--on);padding:24px max(5vw,20px) 28px}
 .wrap{max-width:1160px;margin:auto}
 #progress .body{padding:30px max(5vw,20px) 60px}
@@ -190,7 +191,7 @@ input[type=range]::-moz-range-thumb{width:28px;height:28px;border-radius:50%;bac
 .games{margin-top:36px}.game{display:grid;grid-template-columns:64px minmax(0,1fr) 64px auto;gap:12px;align-items:center;padding:10px 0;border-top:1px solid var(--line)}
 .game b{font:700 24px/1 var(--num)}.game .up{color:light-dark(#08745a,#7fe3c0)}.game .dn{color:light-dark(#b3261e,#ff8d84)}
 .body .btn.plain{background:var(--panel)}
-textarea{width:100%;height:96px;border:1px solid var(--line);border-radius:8px;background:var(--bg);padding:10px;font:14px/1.4 ui-monospace,Menlo,monospace;word-break:break-all}
+textarea{width:100%;height:96px;border:1px solid var(--line);border-radius:8px;background:var(--bg);padding:10px;font:16px/1.4 ui-monospace,Menlo,monospace;word-break:break-all}
 .backup{margin-top:36px;display:grid;gap:12px;max-width:640px}
 @media(max-width:700px){.cols{grid-template-columns:minmax(0,1fr)}.stats{grid-template-columns:repeat(2,minmax(0,1fr))}.game{grid-template-columns:50px minmax(0,1fr) 48px auto;gap:8px}.rating{font-size:84px}}
 @media(max-height:900px) and (min-aspect-ratio:1/1){#panel{padding-block:12px;gap:11px}.col{gap:10px}.col>svg{height:44px!important}.rating{font-size:80px}.seg button b{font-size:26px}.btn{min-height:50px;padding-block:10px}.graph{height:96px}}
@@ -209,7 +210,7 @@ textarea{width:100%;height:96px;border:1px solid var(--line);border-radius:8px;b
   #app[data-view=look]{--b:min(62vw,280px)}
   #app[data-view=result]{--b:clamp(190px,calc(100dvh - 480px - var(--ib)),calc(100vw - 8px))}
   #app[data-view=review]{--b:clamp(250px,calc(100dvh - 330px - var(--ib)),calc(100vw - 8px))}
-  #app[data-coach="1"]{--b:clamp(250px,calc(100dvh - 380px - var(--ib)),calc(100vw - 8px))!important}
+  #app[data-coach="1"]{--b:clamp(250px,calc(100dvh - 400px - var(--ib)),calc(100vw - 8px))!important}
   #app:is([data-view=result],[data-view=review],[data-view=look]) .stage{padding-top:4px}
   #panel .two{display:flex;flex-direction:column;gap:12px}.col{gap:12px}#panel .two+.foot,#panel .two:not(.half)+.foot{margin-top:auto;width:auto}
   .two>.opts{align-self:stretch}.opts .timer{flex-direction:row;align-items:center;gap:12px}.opts .timer>span{width:92px}
@@ -218,11 +219,14 @@ textarea{width:100%;height:96px;border:1px solid var(--line);border-radius:8px;b
   .seg button{padding:7px 2px}.pick{gap:5px}.pick .face{width:30px;height:30px}.seg button b{font-size:25px}
   .btn{min-height:52px;padding:11px 14px;font-size:18px}.btn.small{min-height:46px;font-size:16px}.graph{height:84px}.card{padding:9px 11px}.card b{font-size:28px}
   /* Moves become one line that slides sideways */
-  .moves{display:flex;flex:none!important;min-height:0;padding:3px;overflow-x:auto;overflow-y:hidden;white-space:nowrap;scrollbar-width:none}.moves b:empty{display:none}.moves span{padding-right:0}
+  .moves>*{flex:none}.moves{display:flex;flex:none!important;min-height:0;padding:3px;overflow-x:auto;overflow-y:hidden;white-space:nowrap;scrollbar-width:none}.moves b:empty{display:none}.moves span{padding-right:0}
   .gamefoot{margin-top:auto}.tips{display:flex;flex-direction:column}.tips .theirs{order:-1}.tip{font-size:16px;padding:9px 12px}
   #app[data-coach="1"] .moves{display:none}#app[data-coach="1"] .gamefoot{position:static}
   /* The choices stay in view while the text scrolls */
-  #app[data-coach="1"] #barBottom{display:none}.tip.mine .row{position:sticky;bottom:-10px;background:#fff;padding:6px 0;margin-bottom:-6px}
+  #app[data-coach="1"] #barBottom{min-height:34px;padding-block:2px;font-size:15px}.chat::before{display:none}.chat b{display:inline}
+  .folded>*:not(.hd):not(.why){display:none}.folded{grid-template-columns:1fr auto;align-items:center}.folded .why{display:block;min-height:44px}
+  #app[data-coach="1"] .gamefoot .foot{display:none}
+  .watching .film{order:1}.watching .btn{order:2}.tip.mine .row{position:sticky;bottom:-10px;background:#fff;padding:6px 0;margin-bottom:-6px}
   .half .col{display:contents}#app[data-view=review] .half .row{position:sticky;bottom:-10px;background:var(--panel);padding:8px 0;z-index:3}
   .film{flex-wrap:nowrap;overflow-x:auto;scrollbar-width:none}.film button{flex:none}
   .steps button{padding:0 4px;font-size:15px}
@@ -232,4 +236,8 @@ textarea{width:100%;height:96px;border:1px solid var(--line);border-radius:8px;b
   #panel{padding:8px 12px!important;gap:8px!important}.bar{min-height:42px;padding:2px 12px;font-size:16px}.face{width:34px;height:34px}.clock{font-size:26px;min-width:74px;padding:3px 8px}
   .chat{padding:6px 12px;font-size:15px}.btn{min-height:44px;padding:8px 14px;font-size:17px}.tip{font-size:15px;padding:8px 12px}h1,h2{font-size:26px}.rating{font-size:52px!important}.graph{height:70px}.moves{min-height:36px}
   .gamefoot .foot{gap:12px}#app{--b:min(calc(100dvh - 8px),calc(100vw - 330px - var(--il) - var(--ir)))}.stage{padding:4px}
+  .tips .theirs{order:-1}.tips{display:flex;flex-direction:column}
+  #app[data-view=home]{grid-template-columns:minmax(0,1fr)}#app[data-view=home] .stage{display:none}
+  #app[data-view=home] #panel .two{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:8px 24px}
+  #app[data-view=home] .two>.col:first-child{grid-column:1;grid-row:1}#app[data-view=home] .two>.col:nth-child(2){grid-column:2;grid-row:1/4}#app[data-view=home] .two>.opts{grid-column:1;grid-row:2;align-self:end}#app[data-view=home] .two>.go{grid-column:1;grid-row:3;position:static}
 }

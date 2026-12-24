@@ -669,61 +669,104 @@ const cap = t => t[0].toUpperCase() + t.slice(1);
 const reach = (fen, square, me) => { const ch = at(fen); return (ch.turn() === me ? ch : flipped(fen)).moves({ square }).length; };   // squares a piece can go to
 const squares = n => `${n} square${n === 1 ? '' : 's'}`;
 
-function facts(fen, uci, line, prevTo, v) {
+function facts(fen, uci, line, prev, v) {
   const before = at(fen), me = before.turn(), foe = other(me), checked = before.inCheck(), ch = at(fen), m = play(ch, uci), out = [];
   if (!m) return out;
-  const add = (does, because = '') => out.push({ does, because });
-  if (ch.isCheckmate()) { add('is checkmate', `The king is attacked, has nowhere to go, and nothing can block or take.`); return out; }
-  const name = NAME[m.piece], afterFen = ch.fen(), home = me === 'w' ? '1' : '8', lostTo = q => exchange(ch, q) >= 1;
-  const was = checked ? [] : inDanger(fen, me), still = pieces(ch, me).filter(p => p.type !== 'k' && lostTo(p.square)).map(p => p.square), safe = !still.includes(m.to);
+  // kind: used to avoid repeating the same explanation all game. big: something forcing or worth points.
+  const add = (kind, does, because = '', big = false) => out.push({ kind, does, because, big });
+  if (ch.isCheckmate()) { add('mate', 'is checkmate', 'The king is attacked, has nowhere to go, and nothing can block or take.', true); return out; }
+  const name = NAME[m.piece], afterFen = ch.fen(), home = me === 'w' ? '1' : '8', lead = materialFor(before, me), check = ch.inCheck();
+  const was = checked ? [] : inDanger(fen, me), still = pieces(ch, me).filter(p => p.type !== 'k' && exchange(ch, p.square) >= 1).map(p => p.square), safe = !still.includes(m.to);
+  const next = flipped(afterFen), hits = !safe ? [] : pieces(ch, foe).filter(p => p.type !== 'k' && ch.attackers(p.square, me).includes(m.to)).map(p => ({ ...p, gain: captureGain(next, m.to + p.square) })).filter(p => p.gain >= 1).sort((a, b) => b.gain - a.gain);
 
-  if (m.promotion) add(`makes a new ${NAME[m.promotion]}`, `That turns 1 point into ${VAL[m.promotion]}.`);
+  if (m.promotion) add('promote', `makes a new ${NAME[m.promotion]}`, `That turns 1 point into ${VAL[m.promotion]}.`, true);
   if (m.captured) {
     const gain = captureGain(at(fen), uci), took = NAME[m.captured], worth = VAL[m.captured], open = !captures(ch, m.to).length;
-    if (prevTo === m.to && gain >= 0) add(`takes back the ${took} on ${m.to}`, `Without that, ${v.foe} would simply be ${points(worth)} better off.`);
-    else if (gain >= worth) add(`takes the ${took} on ${m.to} for free`, open ? `${cap(v.foe)} cannot take back, so that is ${points(worth)} up.` : '');
-    else if (gain > 0) add(`wins ${points(gain)} on ${m.to}`, `Even after ${v.foe} take${v.foe === 'they' || v.foe === 'you' ? '' : 's'} back, ${v.subj} come${v.subj === 'it' ? 's' : ''} out ahead.`);
-    else if (gain === 0) add(`trades ${article(name)} for ${article(took)}`, VAL[m.piece] === worth ? `Both are worth ${points(worth)}, so it is an even trade.` : '');
+    const held = line ? settle(fen, line, me, 3, 9).balance - lead : gain;     // what is left once the engine's line calms down
+    if (prev?.to === m.to && gain >= 0) {                                      // taking back: count both halves of the trade
+      const gave = VAL[prev.type], net = gain - gave;
+      if (net >= 1) add('takeback', `takes back and wins ${article(took)} for ${article(NAME[prev.type])}`, `${cap(v.subj)} lost ${points(gave)} and won ${points(gain)}.`, true);
+      else add('takeback', `takes back on ${m.to}`, net === 0 ? `Each side has taken ${points(gave)}, so it is even.` : `${cap(v.subj)} lost ${points(gave)} and got ${points(gain)} back.`, true);
+    } else if (gain >= worth) add('free', `takes the ${took} on ${m.to} for free`, held < worth ? `${cap(v.foe)} may be able to win it back later.` : open ? `Nothing can take back, so that is worth ${points(worth)}.` : '', true);
+    else if (gain > 0) add('win', `wins ${points(gain)} on ${m.to}`, `That is the count even after the ${name} is taken back.`, true);
+    else if (gain === 0) add('trade', `trades ${article(name)} for ${article(took)}`, m.captured !== 'p' && v === YOU && lead >= 3 ? `You are ${points(lead)} up, and fewer pieces makes a lead easier to win with.` : m.captured !== 'p' && v === YOU && lead <= -3 ? 'It is even, but trades usually help the side that is ahead, and that is not you right now.' : VAL[m.piece] === worth ? `Both are worth ${points(worth)}, so it is even.` : '');
+    else add('sacrifice', `takes the ${took} on ${m.to}`, held >= 0 ? `The ${name} can be taken, but the points come back in the next few moves.` : `It gives up ${article(name)} (${VAL[m.piece]}) for ${article(took)} (${worth}).`, true);
   }
-  if (/^O-O/.test(m.san)) add('moves the king to safety', `A king in the middle is the easiest to attack. Now it sits behind pawns, and the rook can join the game.`);
-  if (checked) add('gets out of check', '');
-  const fork = line && findFork(fen, line); if (fork) add(`attacks the ${NAME[fork.also.type]} on ${fork.also.square} and the ${NAME[fork.hit.type]} on ${fork.hit.square} at once`, `${cap(v.foe)} can only save one of them.`);
-  if (was.includes(m.from) && safe) {
+  if (checked) add('escape', 'gets out of check');
+  const fork = line && findFork(fen, line);
+  const royal = fork && (fork.also.type === 'k' ? fork.hit : fork.hit.type === 'k' ? fork.also : null);
+  if (royal) add('checkfork', `gives check and attacks the ${NAME[royal.type]} on ${royal.square}`, `The check has to be answered first, and then the ${NAME[royal.type]} can be taken.`, true);
+  else if (fork) add('fork', `attacks the ${NAME[fork.also.type]} on ${fork.also.square} and the ${NAME[fork.hit.type]} on ${fork.hit.square} at once`, `${cap(v.foe)} can only save one of them.`, true);
+  else if (safe && check && ch.attackers(kingSquare(afterFen, foe), me).includes(m.to)) hits[0] && hits[0].gain >= 2
+    ? add('checkfork', `gives check and attacks the ${NAME[hits[0].type]} on ${hits[0].square}`, `The check has to be answered first, and then the ${NAME[hits[0].type]} can be taken.`, true)
+    : add('check', 'gives check', `${cap(v.foe)} have to deal with that before anything else.`, true);
+  // A line opened by moving out of the way.
+  for (const p of pieces(ch, me).filter(p => 'bqr'.includes(p.type) && p.square !== m.to)) {
+    const t = pieces(ch, foe).filter(t => t.type !== 'p' && ch.attackers(t.square, me).includes(p.square) && !before.attackers(t.square, me).includes(p.square)).find(t => t.type === 'k' || captureGain(next, p.square + t.square) >= 2);
+    if (t) { add('discovered', t.type === 'k' ? `uncovers a check from the ${NAME[p.type]} on ${p.square}` : `uncovers an attack from the ${NAME[p.type]} on ${p.square} on the ${NAME[t.type]} on ${t.square}`, 'Moving one piece opened the line for another.', true); break; }
+  }
+  // Pin: an enemy piece with something more valuable right behind it.
+  if (safe && DIRS[m.piece]) for (const d of DIRS[m.piece]) {
+    const [a, b] = ray(ch, m.to, d); if (!a || !b || a.color !== foe || b.color !== foe || a.type === 'p' || a.type === 'k' || VAL[b.type] <= VAL[a.type]) continue;
+    if (b.type !== 'k' && exchange(next, b.square) < 0) continue;
+    add('pin', `pins the ${NAME[a.type]} on ${a.square} to the ${NAME[b.type]}`, b.type === 'k' ? `That ${NAME[a.type]} cannot leave the line, because the king would be in check.` : `If that ${NAME[a.type]} moves, the ${NAME[b.type]} behind it can be taken.`, true); break;
+  }
+  if (was.includes(m.from) && safe && !m.captured) {
     const [taker] = captures(flipped(fen), m.from);
-    add(`gets the ${name} out of danger`, taker ? `On ${m.from}, ${v.opp} ${NAME[taker.type]} on ${taker.from} could have taken it.` : '');
+    add('escapee', `gets the ${name} out of danger`, taker ? `On ${m.from}, ${v.opp} ${NAME[taker.type]} on ${taker.from} could have taken it.` : '', true);
   }
-  const saved = was.find(q => q !== m.from && !still.includes(q));
-  if (saved) add(`takes care of the ${NAME[before.get(saved).type]} on ${saved}`, ch.attackers(saved, me).includes(m.to) ? `It was in danger. Now if ${v.foe} take it, ${v.subj} can take back.` : 'It was in danger, and now it is not.');
-  if (safe && ch.inCheck()) add('gives check', `${cap(v.foe)} have to deal with that before anything else.`);
-  else if (safe) {
-    const next = flipped(afterFen), hits = pieces(ch, foe).filter(p => p.type !== 'k' && ch.attackers(p.square, me).includes(m.to)).map(p => ({ ...p, gain: captureGain(next, m.to + p.square) })).filter(p => p.gain >= 1).sort((a, b) => b.gain - a.gain);
-    if (hits[0] && !fork) add(`attacks the ${NAME[hits[0].type]} on ${hits[0].square}`, `If ${v.foe} ignore it, ${v.subj} can win ${points(hits[0].gain)} next move.`);
+  const saved = !check && was.find(q => q !== m.from && !still.includes(q));
+  if (saved) add('save', `takes care of the ${NAME[before.get(saved).type]} on ${saved}`, ch.attackers(saved, me).includes(m.to) ? `It was in danger. Now if ${v.foe} take it, ${v.subj} can take back.` : 'It was in danger, and now it is not.', true);
+  if (safe && !check && hits[0] && !fork) add('attack', `attacks the ${NAME[hits[0].type]} on ${hits[0].square}`, `If ${v.foe} ignore it, ${v.subj} can win ${points(hits[0].gain)} next move.`, true);
+  if (/^O-O/.test(m.san)) {
+    const k = m.to.charCodeAt(0), up = me === 'w' ? 1 : -1, shield = [k - 1, k, k + 1].filter(x => [1, 2].some(n => { const p = ch.get(String.fromCharCode(x) + (+m.to[1] + n * up)); return p?.type === 'p' && p.color === me; })).length;
+    add('castle', 'moves the king to safety', shield >= 2 ? 'A king in the middle is the easiest to attack. Now it sits behind pawns, and the rook can join the game.' : 'It also brings the rook towards the middle.');
+  }
+  // Pawns on their way to becoming queens.
+  if (m.piece === 'p' && !m.promotion) {
+    const up = me === 'w' ? 1 : -1, rank = +m.to[1], left = me === 'w' ? 8 - rank : rank - 1, f = m.to.charCodeAt(0);
+    const passed = !pieces(ch, foe).some(p => p.type === 'p' && Math.abs(p.square.charCodeAt(0) - f) <= 1 && (+p.square[1] - rank) * up > 0);
+    if (passed && left <= 3) add('passed', left === 1 ? 'puts the pawn one step from becoming a queen' : 'pushes a passed pawn', left === 1 ? `${v === YOU ? 'They have' : 'You have'} to stop it right away.` : `No enemy pawn can block it or take it now, and it is ${left} steps from becoming a queen.`, left === 1);
   }
   if ('nb'.includes(m.piece) && m.from[1] === home && !m.captured) {
     const a = checked ? 0 : reach(fen, m.from, me), b = reach(afterFen, m.to, me);
-    add(`brings the ${name} into the game`, b > a && !checked && !ch.inCheck() ? `From ${m.to} it can go to ${squares(b)}. On ${m.from} it had ${a || 'none'}.` : '');
+    add('develop', `brings the ${name} into the game`, b - a >= 3 && !checked && !check ? `From ${m.to} it can go to ${squares(b)}. On ${m.from} it had ${a || 'none'}.` : '');
   }
-  if (m.piece === 'p' && ['d4', 'e4', 'd5', 'e5'].includes(m.to)) {
-    const f = m.to.charCodeAt(0), rank = +m.to[1] + (me === 'w' ? 1 : -1), hits = [f - 1, f + 1].map(x => String.fromCharCode(x) + rank);
-    add('takes space in the centre', `The pawn guards ${hits[0]} and ${hits[1]}, so ${v.opp} pieces cannot sit there safely.`);
+  if (m.piece === 'p' && ['d4', 'e4', 'd5', 'e5'].includes(m.to) && !m.captured) {
+    const f = m.to.charCodeAt(0), rank = +m.to[1] + (me === 'w' ? 1 : -1), hit = [f - 1, f + 1].map(x => String.fromCharCode(x) + rank);
+    add('centre', 'takes space in the centre', `The pawn guards ${hit[0]} and ${hit[1]}, so ${v.opp} pieces cannot sit there safely.`);
   }
-  if (m.piece === 'p' && !checked && !ch.inCheck()) {        // which piece behind it got more room?
-    const freed = pieces(ch, me).filter(p => 'bqr'.includes(p.type)).map(p => ({ ...p, a: reach(fen, p.square, me), b: reach(afterFen, p.square, me) })).filter(p => p.b - p.a >= 2).sort((x, y) => (y.type === 'b') - (x.type === 'b') || (y.b - y.a) - (x.b - x.a))[0];
-    if (freed) add(`opens a path for the ${NAME[freed.type]} on ${freed.square}`, `That ${NAME[freed.type]} can now go to ${squares(freed.b)}. Before, it had ${freed.a || 'none'}.`);
+  if (m.piece === 'p' && !m.promotion && !checked && !check) {
+    const freed = pieces(ch, me).filter(p => 'bq'.includes(p.type)).map(p => ({ ...p, a: reach(fen, p.square, me), b: reach(afterFen, p.square, me) })).filter(p => p.b - p.a >= 2).sort((x, y) => (y.type === 'b') - (x.type === 'b') || (y.b - y.a) - (x.b - x.a))[0];
+    if (freed) add('path', `opens a path for the ${NAME[freed.type]} on ${freed.square}`, freed.b - freed.a >= 3 ? `That ${NAME[freed.type]} can now go to ${squares(freed.b)}. Before, it had ${freed.a || 'none'}.` : '');
   }
-  if (m.piece === 'r' && m.from[0] !== m.to[0] && !pieces(ch, me).some(p => p.type === 'p' && p.square[0] === m.to[0])) add(`puts the rook on the ${m.to[0]}-file`, 'None of its own pawns are in the way there, so it can look all the way up the board.');
+  if (m.piece === 'r' && m.from[0] !== m.to[0] && !pieces(ch, me).some(p => p.type === 'p' && p.square[0] === m.to[0])) add('file', `puts the rook on the ${m.to[0]}-file`, 'None of its own pawns are in the way there.');
+  const heavy = ch.board().flat().filter(p => p && !'kp'.includes(p.type)), mid = q => Math.max(Math.abs(q.charCodeAt(0) - 100.5), Math.abs(q[1] - 4.5));
+  if (m.piece === 'k' && !checked && heavy.length <= 4 && !heavy.some(p => p.type === 'q') && mid(m.to) < mid(m.from)) add('king', 'brings the king towards the middle', 'With few pieces left, the king is a strong helper.');
   return out;
 }
 const uniq = list => list.filter((x, i) => x && list.indexOf(x) === i);
-// One or two facts, joined, then why the main one matters. Short enough to read between moves.
-function tell(san, list, count = 2) {
-  const use = list.slice(0, count); if (!use.length) return '';
-  return uniq([`${/^O-O/.test(san) ? 'Castling' : san} ${use.map(f => f.does).join(' and ')}.`, (use[0].because || use[1]?.because)]).join(' ');
+// One or two facts, joined, then why the main one matters. `seen` counts how often each general
+// explanation was given this game: after twice, only the fact itself is said.
+const GENERAL = ['centre', 'develop', 'path', 'castle', 'check', 'king', 'file', 'trade'];
+function tell(san, list, count = 2, seen = null) {
+  const use = list.slice(0, ['takeback', 'free', 'win', 'mate', 'checkfork'].includes(list[0]?.kind) ? 1 : count); if (!use.length) return '';
+  const why = use.find(f => f.because), quiet = why && GENERAL.includes(why.kind) && seen && (seen.get(why.kind) || 0) >= 2;
+  if (why && seen && !quiet) seen.set(why.kind, (seen.get(why.kind) || 0) + 1);
+  return uniq([`${/^O-O/.test(san) ? 'Castling' : san} ${use.map(f => f.does).join(' and ')}.`, quiet ? '' : why?.because]).join(' ');
+}
+// "It gets you ready for X": only if X would also work, for the same reason, whatever they reply.
+function planFor(afterFen, uci, v) {
+  const free = flipped(afterFen); if (!uci || at(afterFen).inCheck()) return null;
+  const m = play(free, uci); if (!m) return null;
+  const f = facts(flipped(afterFen).fen(), uci, null, null, v).find(x => x.kind !== 'escape' && x.kind !== 'sacrifice');
+  return f ? { san: plain(m.san), does: f.does } : null;
 }
 
 /** Judge one move right after it is played. `mine`: the player's move, otherwise the bot's.
+ *  prev: { to, type } if the move before this one was a capture (type = what it took). seen: a Map kept for the whole game.
  *  -> { label, san, to, winBefore, win (player's %), text, better: { san, uci, text, win, line } | null, arrows: [[from, to, 'bad'|'good']] } */
-export async function judge({ fen, uci, prevTo = null, mine, name = 'The bot' }, engine) {
+export async function judge({ fen, uci, prev = null, mine, name = 'The bot', seen = null }, engine) {
   let b = await look(engine, fen, FIRST_PASS_NODES);
   const ch = at(fen), me = ch.turn(), m = play(ch, uci), afterFen = ch.fen(), v = mine ? YOU : THEM;
   let a = await look(engine, afterFen, FIRST_PASS_NODES);
@@ -735,61 +778,70 @@ export async function judge({ fen, uci, prevTo = null, mine, name = 'The bot' },
   }
   const missedMate = b.mate === 1 && a.ended !== 'checkmate';
   const label = missedMate && loss < MISTAKE ? 'slip' : labelOf(loss, top());
-  const san = plain(m.san), did = facts(fen, uci, [uci, ...a.pv], prevTo, v), bad = ['slip', 'mistake', 'blunder'].includes(label);
+  const san = plain(m.san), did = facts(fen, uci, [uci, ...a.pv], prev, v), bad = ['slip', 'mistake', 'blunder'].includes(label);
   const out = { label, san, to: m.to, fen, winBefore: pc(mine ? b.win : 100 - b.win), win: pc(mine ? 100 - a.win : a.win), arrows: [], text: '', better: null };
+  const best = b.pv[0], bestSan = plain(play(at(fen), best).san), bestDoes = facts(fen, best, b.pv, prev, v);
 
   // The better move, and why. Left out when the move played was just as good.
   if (loss >= 2 || missedMate) {
-    const best = b.pv[0], bestSan = plain(play(at(fen), best).san), w = facts(fen, best, b.pv, prevTo, v);
     const mateIn = b.mate > 1 ? ` It forces checkmate in ${b.mate} moves.` : '';
-    // Nothing visible at once: say what it prepares.
-    let plan = ''; if (!w.length && !mateIn && b.pv.length > 2) { const c = after(fen, b.pv[0], b.pv[1]), third = c && play(at(c.fen()), b.pv[2]), f = third && facts(c.fen(), b.pv[2], null, null, v)[0]; if (f) plan = `It gets ready for ${plain(third.san)}, which ${f.does}.`; }
-    out.better = { uci: best, san: bestSan, win: out.winBefore, short: w[0] ? `, which ${w[0].does}` : '', line: film(fen, settle(fen, b.pv, me, 3, 6), 3),
-      text: (tell(bestSan, w) || plan || (mateIn ? '' : `It keeps ${mine ? 'your' : `${name}'s`} position in better shape.`)) + mateIn };
+    const plan = !bestDoes.length && !mateIn && planFor(after(fen, best).fen(), b.pv[2], v);
+    out.better = { uci: best, san: bestSan, win: out.winBefore, short: bestDoes[0] ? `, which ${bestDoes[0].does}` : '', line: film(fen, settle(fen, b.pv, me, 3, 6), 3),
+      text: (tell(bestSan, bestDoes) || (plan ? `It gets ready for ${plan.san}, which ${plan.does}.` : mateIn ? '' : `It is a quiet move, but it keeps ${mine ? 'your' : `${name}'s`} position in better shape.`)) + mateIn };
   }
-  const reply = a.pv[0], replyMove = reply && play(at(afterFen), reply), replySan = replyMove && plain(replyMove.san);
-  const chances = `${mine ? 'Your' : 'That moves your'} chance to win ${mine ? 'drops' : ''} from ${out.winBefore}% to ${out.win}%.`.replace('win  ', 'win ');
+  const reply = a.pv[0], replyMove = reply && play(at(afterFen), reply), replySan = replyMove && plain(replyMove.san), justTook = m.captured ? { to: m.to, type: m.captured } : null;
+  const chances = out.win === out.winBefore ? '' : mine ? ` Your chance to win drops from ${out.winBefore}% to ${out.win}%.` : ` That moves your chance to win from ${out.winBefore}% to ${out.win}%.`;
 
   if (mine) {
     if (!bad) {
-      out.text = tell(san, did);
-      if (!out.text) {                                   // a quiet move: what is it for?
-        const c = a.pv.length > 1 && after(afterFen, a.pv[0]), f = c && facts(c.fen(), a.pv[1], null, null, v)[0], n = f && plain(play(at(c.fen()), a.pv[1]).san);
-        out.text = f ? `A quiet move. It gets you ready for ${n}, which ${f.does}.` : 'A quiet move that gives nothing away.';
-      }
-      if (top()) out.text += ' Nothing was better here.';
-    } else {
-      const note = explain({ fen, played: uci, best: b.pv[0], bestLine: b.pv, replies: a.pv, mateBefore: b.mate, mateAfter: flipMate(a.mate), endedAs: a.ended, prevTo, winBefore: b.win, winAfter: 100 - a.win, matesInOne: b.mate === 1 ? 1 : 0 });
-      const f = replyMove && facts(afterFen, reply, a.pv, m.captured ? m.to : null, { own: 'their', subj: 'they', opp: 'your', foe: 'you' })[0];
-      if (missedMate) out.text = `There was a checkmate in one move, and ${san} lets it go.`;
-      else if (!note.vague && note.theme !== 'line') out.text = note.why;
-      else out.text = f ? `After ${san}, they can play ${replySan}, which ${f.does}. ${f.because}`.trim() : `${san} gives them time to improve their position with ${replySan || 'their next move'}.`;
-      out.text += ` ${chances}`;
-      if (reply && !/^missed/.test(note.theme)) out.arrows.push([reply.slice(0, 2), reply.slice(2, 4), 'bad']);
+      const plan = did.length ? null : planFor(afterFen, a.pv[1], v);
+      out.text = tell(san, did, 2, seen) || (plan ? `A quiet move. It gets you ready for ${plan.san}, which ${plan.does}.` : 'A quiet move that gives nothing away.');
+      return out;
     }
+    const note = explain({ fen, played: uci, best, bestLine: b.pv, replies: a.pv, mateBefore: b.mate, mateAfter: flipMate(a.mate), endedAs: a.ended, prevTo: prev?.to ?? null, winBefore: b.win, winAfter: 100 - a.win, matesInOne: b.mate === 1 ? 1 : 0 });
+    const f = replyMove && facts(afterFen, reply, a.pv, justTook, { own: 'their', subj: 'they', opp: 'your', foe: 'you' })[0], w = bestDoes.find(x => x.big);
+    const gave = m.captured ? captureGain(at(fen), uci) : 0;
+    const rGain = replyMove?.captured ? captureGain(at(afterFen), reply) - (m.captured ? VAL[m.captured] : 0) : 0, lost = replyMove?.captured && at(afterFen).get(reply.slice(2, 4));
+    if (missedMate) out.text = `There was a checkmate in one move, and ${san} lets it go.`;
+    else if (rGain >= 3 && /^missed|line/.test(note.theme) && lost) out.text = `Their ${NAME[replyMove.piece]} on ${reply.slice(0, 2)} can now take your ${NAME[lost.type]} on ${reply.slice(2, 4)} (${replySan}).`;
+    else if (!note.vague) out.text = note.why;
+    else if (gave < 0) out.text = `You gave ${article(NAME[m.piece])} (${VAL[m.piece]}) for ${article(NAME[m.captured])} (${VAL[m.captured]}).`;
+    else if (w && !(f?.big && !['takeback', 'trade', 'check'].includes(f.kind))) out.text = `${san} misses a chance. ${bestSan} ${w.does}.`;
+    else if (f?.big) out.text = `After ${san}, they can play ${replySan}, which ${f.does}. ${f.because}`.trim();
+    else out.text = `Nothing is lost right away, but ${bestSan} does more for you.`;
+    out.text += chances;
+    if (reply && !/^missed/.test(note.theme) && (f?.big || !note.vague)) out.arrows.push([reply.slice(0, 2), reply.slice(2, 4), 'bad']);
     return out;
   }
 
-  // The bot's move: what it does, whether it was good, and what it means for him.
-  const you = ch.turn();
-  if (label === 'mistake' || label === 'blunder') {
-    const gain = reply ? captureGain(at(afterFen), reply) : 0, target = reply && ch.get(reply.slice(2, 4));
-    if (a.mate > 0) out.text = a.mate === 1 ? 'It left you a checkmate in one move. Can you see it?' : `It lets you force checkmate in ${a.mate} moves. Start by looking at your checks.`;
-    else if (target && gain >= 1) {
-      out.text = `Its ${NAME[target.type]} on ${reply.slice(2, 4)} can be taken by your ${NAME[replyMove.piece]} on ${reply.slice(0, 2)}. ${ch.attackers(reply.slice(2, 4), me).length ? `Even if it takes back, you win ${points(gain)}.` : 'Nothing protects it.'}`;
-      out.arrows.push([reply.slice(0, 2), reply.slice(2, 4), 'good']);
-    } else { const f = replyMove && facts(afterFen, reply, a.pv, null, YOU)[0]; out.text = f ? `You have a strong answer: a move that ${f.does}. Can you find it?` : 'You have a strong answer here. Look for it.'; }
-    out.text += ` ${chances}`; return out;
-  }
+  // The bot's move, most urgent news first: a mate for him, points he can win, check, a mate threat,
+  // a piece of his in danger, and only then what the move does.
+  const you = ch.turn(), badBot = label === 'mistake' || label === 'blunder', checkNow = ch.inCheck();
   const took = m.captured && m.captured !== 'p' ? `${san} takes your ${NAME[m.captured]}. ` : '';
-  const danger = ch.inCheck() ? null : inDanger(afterFen, you).map(q => ({ q, type: ch.get(q).type })).sort((x, y) => VAL[y.type] - VAL[x.type])[0];
-  if (ch.inCheck()) out.text = `${san} puts you in check. Move the king, block, or take the attacker.`;
-  else if (danger) {
-    const [taker] = captures(flipped(afterFen), danger.q), hit = ch.get(danger.q), cost = captureGain(flipped(afterFen), taker.uci);
-    out.text = `${took}Watch your ${NAME[hit.type]} on ${danger.q}. ${name}'s ${NAME[taker.type]} on ${taker.from} can take it, which would cost you ${points(cost)}.`;
-    out.arrows.push([taker.from, danger.q, 'bad']);
-  } else out.text = took + (took && did.length ? did[0].because : tell(san, did, 1) || `${san} does not threaten anything right now, so you are free to follow your own plan.`);
-  if (label === 'slip') out.text += ` It was not ${name}'s best, though.`;
+  const danger = checkNow ? null : inDanger(afterFen, you).map(q => { const [t] = captures(flipped(afterFen), q); return { q, type: ch.get(q).type, from: t.from, by: t.type, cost: captureGain(flipped(afterFen), t.uci) }; }).sort((x, y) => y.cost - x.cost)[0];
+  const gain = replyMove?.captured ? captureGain(at(afterFen), reply) : 0, target = replyMove && ch.get(reply.slice(2, 4));
+  if (a.mate === 1) out.text = `${name} left you a checkmate in one move. Can you see it?`;
+  else if (a.mate > 1 && badBot) out.text = `You can force checkmate in ${a.mate} moves. Start by looking at your checks.`;
+  else if (target && gain >= 1 && gain >= (danger?.cost || 0)) {
+    const how = `your ${NAME[replyMove.piece]} on ${reply.slice(0, 2)}`, sq = reply.slice(2, 4), again = ch.attackers(sq, me).length;
+    out.text = justTook && sq === m.to ? `${san} takes your ${NAME[m.captured]}, and ${how} can take back.${gain - VAL[m.captured] >= 1 ? ` You would come out ${points(gain - VAL[m.captured])} ahead.` : ''}` : `${took}Its ${NAME[target.type]} on ${sq} can be taken by ${how}. ${again && gain < VAL[target.type] ? `Even if it takes back, you win ${points(gain)}.` : again ? '' : 'Nothing protects it.'}`.trim();
+    out.arrows.push([reply.slice(0, 2), sq, 'good']);
+  } else if (checkNow) {
+    const kinds = new Set(at(afterFen).moves({ verbose: true }).map(x => (x.piece === 'k' ? 'move the king' : ch.attackers(kingSquare(afterFen, you), me).includes(x.to) ? 'take the attacker' : 'block it')));
+    const also = did.find(x => x.kind === 'checkfork' || x.kind === 'fork');
+    out.text = `${san} ${also ? also.does.replace('gives check', 'puts you in check') : 'puts you in check'}. You can ${['move the king', 'take the attacker', 'block it'].filter(k => kinds.has(k)).join(' or ')}.`;
+  } else {
+    const mate = matesInOne(flipped(afterFen).fen())[0];
+    if (mate) { out.text = `Careful. ${name} threatens checkmate with ${plain(play(flipped(afterFen), mate).san)}.`; out.arrows.push([mate.slice(0, 2), mate.slice(2, 4), 'bad']); }
+    else if (danger && badBot && best === danger.from + danger.q) { out.text = `${name} could have taken your ${NAME[danger.type]} on ${danger.q} with the ${NAME[danger.by]} on ${danger.from}. It still can, so look after it.`; out.arrows.push([danger.from, danger.q, 'bad']); }
+    else if (danger) { out.text = `${took}Watch your ${NAME[danger.type]} on ${danger.q}. ${name}'s ${NAME[danger.by]} on ${danger.from} can take it, which would cost you ${points(danger.cost)}.`; out.arrows.push([danger.from, danger.q, 'bad']); }
+    else {
+      const f = badBot && replyMove && facts(afterFen, reply, a.pv, justTook, YOU).find(x => x.big);
+      out.text = badBot ? (f ? `You have a strong answer: a move that ${f.does}. Can you find it?` : `That helps you. ${bestSan} was much better for ${name}.`) : took ? took.trim() : tell(san, did, 1, seen) || `${san} makes no direct threat.`;
+    }
+  }
+  if (badBot) out.text += chances;
+  else if (label === 'slip') out.text += ` It was not ${name}'s best, though.`;
   return out;
 }
 

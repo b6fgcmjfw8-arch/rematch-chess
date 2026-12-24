@@ -1,0 +1,33 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Rematch chess</title>
+<meta name="claude:search" content="Rematch chess is a chess trainer where a person plays rated games against ten computer characters, each with a face, a playing style and comments, at any strength from 300 to 2200. After each game it replays the biggest mistakes and lets them find a better move, then charts their rating over time. It has a large blue and white board with an orange accent, like a chess app with bots, game review and a rating graph.">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="Rematch">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Barlow+Condensed:wght@600;700&family=Barlow:wght@400;500;600;700&display=swap">
+<link rel="stylesheet" href="vendor/chessground.css">
+<link rel="stylesheet" href="vendor/pieces-modern.css">
+<link rel="stylesheet" href="style.css">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="apple-touch-icon" href="icon-180.png">
+<link rel="icon" href="icon-192.png">
+<meta name="theme-color" content="#2145d6">
+</head>
+<body>
+<main id="app">
+  <section class="stage" aria-label="Chess board">
+    <div id="boardWrap"><div id="board"></div><div id="promo" hidden></div></div>
+  </section>
+  <aside id="side">
+    <div class="bar" id="barTop"></div>
+    <div id="panel"><p class="loading">Setting up the board</p></div>
+    <div class="bar" id="barBottom"></div>
+  </aside>
+</main>
+<section id="progress" hidden aria-label="Your progress"></section>
+<script type="module" src="app.js"></script>
+</body>
+</html>
